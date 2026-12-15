@@ -457,6 +457,11 @@ def modo_resumo(marcar=True):
     (DOCS / "alexa.json").write_text(json.dumps(alexa, ensure_ascii=False), encoding="utf-8")
     if marcar:
         salvar_estado(est)
+    elif est.get("chat_id"):  # no teste, guarda só o chat do Telegram
+        novo = carregar_estado()
+        if novo.get("chat_id") != est["chat_id"]:
+            novo["chat_id"] = est["chat_id"]
+            salvar_estado(novo)
 
 
 def modo_lembretes():
