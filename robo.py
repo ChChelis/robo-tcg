@@ -70,6 +70,7 @@ MESES = r"(January|February|March|April|May|June|July|August|September|October|N
 def limpar_titulo(t):
     t = re.sub(rf"^\s*{MESES}\s+\d{{1,2}},\s+\d{{4}}\s*", "", t)
     t = re.sub(r"^\s*\d{1,2}/\d{1,2}/\d{2,4}\s*", "", t)
+    t = re.sub(rf"\s+(EVENTS?|NEWS|PRODUCTS?|INFORMATION)?\s*{MESES}\s+\d{{1,2}},\s+\d{{4}}\s*$", "", t, flags=re.I)
     return t if len(t) <= 110 else t[:107].rsplit(" ", 1)[0] + "…"
 
 
@@ -81,9 +82,12 @@ def resumo_do_artigo(url):
         for n in nomes:
             m = soup.find("meta", attrs={"property": n}) or soup.find("meta", attrs={"name": n})
             if m and m.get("content", "").strip():
-                return " ".join(m["content"].split())
+                v = " ".join(html.unescape(html.unescape(m["content"])).split())
+                if "official website" not in v.lower():
+                    return v
         return ""
     titulo = meta("og:title", "twitter:title")
+    titulo = re.sub(r"\s*[|–-]\s*(Disney Lorcana|Magic: The Gathering|MAGIC\.GG|NARUTO CARD GAME.*)$", "", titulo, flags=re.I)
     texto = meta("og:description", "description", "twitter:description")
     if len(texto) < 80:
         corpo = soup.find("article") or soup.find("main") or soup
@@ -316,8 +320,6 @@ def goldfish(cfg, avisos):
                 nome = re.sub(r"\s*#\S+", "", nome).strip()
                 precos = [c for c in cel if re.fullmatch(r"\$?\s?\d[\d,]*\.\d{2}", c)]
                 preco = precos[-1].replace("$", "").strip() if precos else ""
-                if not DIAG or not any(d.startswith("Goldfish células") for d in DIAG):
-                    DIAG.append("Goldfish células: " + " | ".join(cel))
                 if any(x[0] == nome for x in bloco[chave]):
                     continue
                 bloco[chave].append((nome, pct, preco))
