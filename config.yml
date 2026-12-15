@@ -57,9 +57,9 @@ fontes:
 # youtube.com/@...). Lives agendadas viram eventos na agenda.
 # ------------------------------------------------------------
 youtube:
-  - nome: Magic oficial
+  - nome: Magic (transmissões)
     jogo: Magic
-    canal: "@MagicTheGathering"
+    canal: "@Play_MTG"   # canal das transmissões do Pro Tour
   - nome: Lorcana oficial
     jogo: Lorcana
     canal: "@DisneyLorcana"
