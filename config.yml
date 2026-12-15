@@ -9,6 +9,15 @@ fuso: America/Sao_Paulo
 resumo:
   max_por_fonte: 5          # quantas novidades de cada site no máximo
   traduzir: pt              # idioma do resumo; apague a linha para deixar no original
+  # Termos que o tradutor erra: "como saiu": "como deve ficar"
+  glossario:
+    "Comandante": "Commander"
+    "comandante": "Commander"
+    "Cartões": "Cartas"
+    "cartões": "cartas"
+    "Cartão": "Carta"
+    "cartão": "carta"
+    "Mergulhe na reunião": "Dive Into the Gathering"
   # Palavras que ganham ⚠️ no resumo (maiúsculas ou minúsculas tanto faz)
   destaque:
     - banned
@@ -52,6 +61,7 @@ fontes:
     tipo: pagina
     url: https://www.naruto-cardgame.com/en/
     padrao: news
+    excluir: [EVENTS]   # deixa de fora estandes em eventos de anime; fica só notícia do jogo
 
 # ------------------------------------------------------------
 # Canais do YouTube. Use o @ do canal (o que aparece no endereço

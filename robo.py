@@ -104,29 +104,41 @@ def resumo_do_artigo(url):
     return titulo, texto
 
 
+GLOSSARIO = {}
+
+
+def glossario(t):
+    """Desfaz traduções erradas de termos de jogo (lista no config.yml)."""
+    for errado, certo in GLOSSARIO.items():
+        t = re.sub(rf"\b{re.escape(errado)}\b", certo, t)
+    return t
+
+
 def traduzir(texto, alvo="pt"):
     """Tradução grátis, sem chave: Google Tradutor (endereço público) e, se falhar, MyMemory.
     Se as duas falharem, devolve o texto original."""
     if not texto or not alvo:
         return texto
     erros = []
-    try:
-        r = S.get("https://translate.googleapis.com/translate_a/single",
-                  params={"client": "gtx", "sl": "auto", "tl": alvo, "dt": "t", "q": texto}, timeout=20)
-        r.raise_for_status()
-        dados = r.json()
-        if dados and dados[0]:
-            if dados[2] == alvo or (isinstance(dados[2], str) and dados[2].startswith(alvo)):
-                return texto
-            return "".join(seg[0] for seg in dados[0] if seg and seg[0])
-    except Exception as ex:  # noqa: BLE001
-        erros.append("Google " + resumo_erro(ex) + " " + (r.text[:80] if "r" in locals() else ""))
+    for tentativa in range(3):
+        try:
+            r = S.get("https://translate.googleapis.com/translate_a/single",
+                      params={"client": "gtx", "sl": "auto", "tl": alvo, "dt": "t", "q": texto}, timeout=20)
+            r.raise_for_status()
+            dados = r.json()
+            if dados and dados[0]:
+                if isinstance(dados[2], str) and dados[2].startswith(alvo):
+                    return texto
+                return glossario("".join(seg[0] for seg in dados[0] if seg and seg[0]))
+        except Exception as ex:  # noqa: BLE001
+            erros.append("Google " + resumo_erro(ex))
+            time.sleep(2 * (tentativa + 1))
     try:
         r = S.get("https://api.mymemory.translated.net/get",
                   params={"q": texto[:480], "langpair": f"en|{alvo}"}, timeout=20)
         t = (r.json().get("responseData") or {}).get("translatedText")
         if t and "MYMEMORY WARNING" not in t:
-            return html.unescape(t)
+            return glossario(html.unescape(t))
         erros.append("MyMemory " + r.text[:120])
     except Exception as ex:  # noqa: BLE001
         erros.append("MyMemory " + resumo_erro(ex))
@@ -153,7 +165,7 @@ def links_da_pagina(url, padrao, min_partes=0):
         if len(titulo) < 12 or href in vistos:
             continue
         vistos.add(href)
-        itens.append({"titulo": limpar_titulo(titulo), "link": href})
+        itens.append({"titulo": limpar_titulo(titulo), "link": href, "bruto": titulo})
     if not itens:
         amostra = list(dict.fromkeys(h for h in todos if urlparse(h).netloc == urlparse(url).netloc))[:15]
         DIAG.append(f"{url} tem {len(todos)} links; exemplos: " + " | ".join(amostra))
@@ -189,6 +201,9 @@ def coletar_noticias(cfg, est, avisos, marcar):
         except Exception as ex:  # noqa: BLE001
             avisos.append(f"{nome}: não abriu ({resumo_erro(ex)})")
             continue
+        fora = [x.lower() for x in f.get("excluir") or []]
+        if fora:
+            itens = [i for i in itens if not any(x in (i.get("bruto", "") + " " + i["link"]).lower() for x in fora)]
         if not itens:
             avisos.append(f"{nome}: abriu, mas não achei notícias (confira o padrao)")
             continue
@@ -456,8 +471,15 @@ def enviar(est, texto):
         atual += linha + "\n"
     blocos.append(atual)
     for b in blocos:
-        r = S.post(f"https://api.telegram.org/bot{tok}/sendMessage", timeout=25, data={
-            "chat_id": cid, "text": b, "parse_mode": "HTML", "disable_web_page_preview": "true"})
+        for tentativa in range(4):
+            try:
+                r = S.post(f"https://api.telegram.org/bot{tok}/sendMessage", timeout=25, data={
+                    "chat_id": cid, "text": b, "parse_mode": "HTML", "disable_web_page_preview": "true"})
+                break
+            except requests.exceptions.ConnectionError:
+                if tentativa == 3:
+                    raise
+                time.sleep(5 * (tentativa + 1))
         if not r.ok:
             raise SystemExit(f"Telegram recusou: {r.text[:200]}")
 
@@ -488,6 +510,7 @@ def modo_resumo(marcar=True):
     est["eventos_auto"] = {k: v for k, v in est.get("eventos_auto", {}).items()
                            if dt.datetime.fromisoformat(v["inicio"]) > agora - dt.timedelta(days=2)}
     alvo = (cfg.get("resumo") or {}).get("traduzir", "pt")
+    GLOSSARIO.update((cfg.get("resumo") or {}).get("glossario") or {})
     for lista in list(noticias.values()) + list(videos.values()):
         for i in lista:
             i["orig"] = i["titulo"] + " " + i.get("texto", "")
