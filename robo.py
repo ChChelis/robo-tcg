@@ -73,6 +73,32 @@ def limpar_titulo(t):
     return t if len(t) <= 110 else t[:107].rsplit(" ", 1)[0] + "…"
 
 
+def resumo_do_artigo(url):
+    """Título e 1 ou 2 frases do próprio artigo (descrição da página ou 1º parágrafo)."""
+    soup = BeautifulSoup(baixar(url).text, "html.parser")
+
+    def meta(*nomes):
+        for n in nomes:
+            m = soup.find("meta", attrs={"property": n}) or soup.find("meta", attrs={"name": n})
+            if m and m.get("content", "").strip():
+                return " ".join(m["content"].split())
+        return ""
+    titulo = meta("og:title", "twitter:title")
+    texto = meta("og:description", "description", "twitter:description")
+    if len(texto) < 80:
+        corpo = soup.find("article") or soup.find("main") or soup
+        for p in corpo.find_all("p"):
+            t = " ".join(p.get_text(" ", strip=True).split())
+            if len(t) >= 80 and "cookie" not in t.lower():
+                texto = t
+                break
+    if len(texto) > 320:
+        corte = texto[:320]
+        fim = max(corte.rfind(". "), corte.rfind("! "), corte.rfind("? "))
+        texto = corte[:fim + 1] if fim > 120 else corte.rsplit(" ", 1)[0] + "…"
+    return titulo, texto
+
+
 def links_da_pagina(url, padrao, min_partes=0):
     soup = BeautifulSoup(baixar(url).text, "html.parser")
     itens, vistos, todos = [], set(), []
@@ -139,6 +165,13 @@ def coletar_noticias(cfg, est, avisos, marcar):
             novos = novos[:3]
         for i in novos[:maxn]:
             i["fonte"] = nome
+            try:
+                t, texto = resumo_do_artigo(i["link"])
+                if t and len(t) >= 8:
+                    i["titulo"] = limpar_titulo(re.sub(r"\s*[|–-]\s*(Magic: The Gathering|Disney Lorcana.*|NARUTO.*|MAGIC\.GG)$", "", t, flags=re.I))
+                i["texto"] = texto
+            except Exception:  # noqa: BLE001
+                i["texto"] = ""
             por_jogo.setdefault(f.get("jogo", "Outros"), []).append(i)
     return por_jogo
 
@@ -261,17 +294,18 @@ def ics_txt(t):
 # ---------------------------------------------------------------- preços
 
 def goldfish(cfg, avisos):
+    """Lista de blocos: {"fmt", "sobe": [(nome, pct, preco)], "cai": [...]}"""
     g = (cfg.get("precos") or {}).get("goldfish") or {}
     saida = []
     for fmt in g.get("formatos") or []:
-        for lado, rot in (("winners", "subindo"), ("losers", "caindo")):
+        bloco = {"fmt": fmt, "sobe": [], "cai": []}
+        for lado, chave in (("winners", "sobe"), ("losers", "cai")):
             url = f"https://www.mtggoldfish.com/movers-details/paper/{fmt}/{lado}/dod"
             try:
                 soup = BeautifulSoup(baixar(url).text, "html.parser")
             except Exception as ex:  # noqa: BLE001
                 avisos.append(f"MTGGoldfish {fmt}: não abriu ({resumo_erro(ex)})")
                 break
-            linhas = []
             for tr in soup.select("table tr"):
                 cel = [" ".join(td.get_text(" ", strip=True).split()) for td in tr.find_all("td")]
                 if len(cel) < 3:
@@ -280,13 +314,17 @@ def goldfish(cfg, avisos):
                 nome = max(cel, key=lambda c: len(re.sub(r"[\d.,+$%-]", "", c)))
                 nome = re.sub(r"^.*?Create Price Alert\s*", "", nome)
                 nome = re.sub(r"\s*#\S+", "", nome).strip()
-                if any(l.startswith(nome + " ") for l in linhas):
+                precos = [c for c in cel if re.fullmatch(r"\$?\s?\d[\d,]*\.\d{2}", c)]
+                preco = precos[-1].replace("$", "").strip() if precos else ""
+                if not DIAG or not any(d.startswith("Goldfish células") for d in DIAG):
+                    DIAG.append("Goldfish células: " + " | ".join(cel))
+                if any(x[0] == nome for x in bloco[chave]):
                     continue
-                linhas.append(f"{nome} {pct}".strip())
-                if len(linhas) >= g.get("quantos", 3):
+                bloco[chave].append((nome, pct, preco))
+                if len(bloco[chave]) >= g.get("quantos", 3):
                     break
-            if linhas:
-                saida.append(f"{fmt} {rot}: " + "; ".join(linhas))
+        if bloco["sobe"] or bloco["cai"]:
+            saida.append(bloco)
     return saida
 
 
@@ -332,7 +370,7 @@ def minhas_cartas(cfg, est, avisos, marcar):
                 var = (atual - antes) / antes * 100
                 if abs(var) >= limite:
                     seta = "📈" if var > 0 else "📉"
-                    saida.append(f"{seta} {nome}: US$ {antes:.2f} → {atual:.2f} ({var:+.0f}%)")
+                    saida.append(f"{seta} <b>{e(nome)}</b> {var:+.0f}% · US$ {antes:.2f} → {atual:.2f}")
             if marcar:
                 est["precos"][chave] = atual
     return saida
@@ -433,13 +471,26 @@ def modo_resumo(marcar=True):
     if prox:
         out += ["", "<b>🗓 Próximos 14 dias</b>"] + [f"• {x['data']:%d/%m} " + fmt_ev(x)[2:] for x in prox[:8]]
     for jogo in sorted(set(noticias) | set(videos)):
-        itens = noticias.get(jogo, []) + videos.get(jogo, [])
-        out += ["", f"<b>📰 {e(jogo)}</b>"]
-        for i in itens:
-            marca = "⚠️ " if tem_destaque(i["titulo"], palavras) else ""
-            out.append(f'• {marca}<a href="{e(i["link"])}">{e(i["titulo"])}</a>')
+        out += ["", f"<b>📰 {e(jogo).upper()}</b>"]
+        for i in noticias.get(jogo, []):
+            marca = "⚠️ " if tem_destaque(i["titulo"] + " " + i.get("texto", ""), palavras) else ""
+            out += ["", f'{marca}<b><a href="{e(i["link"])}">{e(i["titulo"])}</a></b>']
+            if i.get("texto"):
+                out.append(e(i["texto"]))
+        vids = videos.get(jogo, [])
+        if vids:
+            out += ["", "🎬 <b>Vídeos novos</b>"] + [
+                f'• <a href="{e(v["link"])}">{e(v["titulo"])}</a>' for v in vids]
     if gold or minhas:
-        out += ["", "<b>💲 Preços (dólar)</b>"] + [f"• {e(x)}" for x in minhas + gold]
+        out += ["", "<b>💲 PREÇOS</b> <i>(dólar)</i>"]
+        if minhas:
+            out += ["", "<b>Suas cartas</b>"] + minhas
+        for bl in gold:
+            out += ["", f"<b>{e(bl['fmt'].capitalize())}</b> <i>(MTGGoldfish, hoje)</i>"]
+            for seta, chave in (("📈", "sobe"), ("📉", "cai")):
+                for nome, pct, preco in bl[chave]:
+                    extra = f" · US$ {e(preco)}" if preco else ""
+                    out.append(f"{seta} <b>{e(nome)}</b> {e(pct)}{extra}")
     if liga:
         out += ["", f"🔎 Teste da Liga: {e(liga)}"]
     if not any((ev_hoje, ev_amanha, prox, noticias, videos, gold, minhas)):
@@ -450,6 +501,8 @@ def modo_resumo(marcar=True):
         out += ["", "<i>Diagnóstico (só no teste):</i>"] + [f"<i>• {e(d)}</i>" for d in DIAG]
 
     texto = "\n".join(out)
+    if not marcar:
+        print(texto)
     enviar(est, texto)
     DOCS.mkdir(exist_ok=True)
     (DOCS / "calendario.ics").write_text(gerar_ics(evs), encoding="utf-8")
