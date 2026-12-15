@@ -15,7 +15,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 import requests
@@ -62,14 +62,28 @@ def tem_destaque(texto, palavras):
 
 # ---------------------------------------------------------------- notícias
 
-def links_da_pagina(url, padrao):
+DIAG = []  # linhas extras mostradas só no modo teste
+
+MESES = r"(January|February|March|April|May|June|July|August|September|October|November|December)"
+
+
+def limpar_titulo(t):
+    t = re.sub(rf"^\s*{MESES}\s+\d{{1,2}},\s+\d{{4}}\s*", "", t)
+    t = re.sub(r"^\s*\d{1,2}/\d{1,2}/\d{2,4}\s*", "", t)
+    return t if len(t) <= 110 else t[:107].rsplit(" ", 1)[0] + "…"
+
+
+def links_da_pagina(url, padrao, min_partes=0):
     soup = BeautifulSoup(baixar(url).text, "html.parser")
-    itens, vistos = [], set()
+    itens, vistos, todos = [], set(), []
     for a in soup.find_all("a", href=True):
         href = urljoin(url, a["href"].strip()).split("#")[0]
+        todos.append(href)
         if padrao and padrao not in href:
             continue
         if href.rstrip("/") == url.rstrip("/"):
+            continue
+        if min_partes and len([x for x in urlparse(href).path.split("/") if x]) < min_partes:
             continue
         titulo = " ".join(a.get_text(" ", strip=True).split())
         if not titulo:
@@ -77,7 +91,10 @@ def links_da_pagina(url, padrao):
         if len(titulo) < 12 or href in vistos:
             continue
         vistos.add(href)
-        itens.append({"titulo": titulo[:160], "link": href})
+        itens.append({"titulo": limpar_titulo(titulo), "link": href})
+    if not itens:
+        amostra = list(dict.fromkeys(h for h in todos if urlparse(h).netloc == urlparse(url).netloc))[:15]
+        DIAG.append(f"{url} tem {len(todos)} links; exemplos: " + " | ".join(amostra))
     return itens
 
 
@@ -106,7 +123,7 @@ def coletar_noticias(cfg, est, avisos, marcar):
     for f in cfg.get("fontes") or []:
         nome = f.get("nome", f.get("url"))
         try:
-            itens = itens_rss(f["url"]) if f.get("tipo") == "rss" else links_da_pagina(f["url"], f.get("padrao", ""))
+            itens = itens_rss(f["url"]) if f.get("tipo") == "rss" else links_da_pagina(f["url"], f.get("padrao", ""), f.get("min_partes", 0))
         except Exception as ex:  # noqa: BLE001
             avisos.append(f"{nome}: não abriu ({resumo_erro(ex)})")
             continue
@@ -183,6 +200,10 @@ def coletar_youtube(cfg, est, avisos, marcar, agora):
                 novos_videos.setdefault(c.get("jogo", "Outros"), []).append(
                     {"titulo": titulo, "link": link, "fonte": nome})
         est["vistos"][chave] = vistos[-200:]
+        n = len(raiz.findall("a:entry", ns))
+        lives = sum(1 for v in est["eventos_auto"].values() if v.get("link", "").split("=")[-1] in
+                    [x.findtext("yt:videoId", namespaces=ns) for x in raiz.findall("a:entry", ns)])
+        DIAG.append(f"YouTube {nome}: canal {cid}, {n} vídeos no feed, {lives} live(s) futura(s)")
     return novos_videos
 
 # ---------------------------------------------------------------- eventos
@@ -257,6 +278,8 @@ def goldfish(cfg, avisos):
                     continue
                 pct = next((c for c in cel if re.fullmatch(r"[+-]?\d+(\.\d+)?%", c)), "")
                 nome = max(cel, key=lambda c: len(re.sub(r"[\d.,+$%-]", "", c)))
+                nome = re.sub(r"^.*?Create Price Alert\s*", "", nome)
+                nome = re.sub(r"\s*#\S+", "", nome).strip()
                 linhas.append(f"{nome} {pct}".strip())
                 if len(linhas) >= g.get("quantos", 3):
                     break
@@ -415,6 +438,8 @@ def modo_resumo(marcar=True):
         out += ["", "Nada novo hoje."]
     if avisos:
         out += ["", "<i>Não consegui ler:</i>"] + [f"<i>• {e(a)}</i>" for a in avisos]
+    if not marcar and DIAG:
+        out += ["", "<i>Diagnóstico (só no teste):</i>"] + [f"<i>• {e(d)}</i>" for d in DIAG]
 
     texto = "\n".join(out)
     enviar(est, texto)

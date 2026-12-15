@@ -32,6 +32,7 @@ fontes:
     tipo: pagina
     url: https://magic.wizards.com/en/news
     padrao: /news/
+    min_partes: 4   # ignora links de categoria (MTG Arena News, Announcements...)
 
   - nome: Magic (eventos e Pro Tour)
     jogo: Magic
