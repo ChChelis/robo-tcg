@@ -1,0 +1,100 @@
+# ============================================================
+#  Robô de TCG — configuração
+#  Edite este arquivo pelo app do GitHub (lápis no canto) e salve.
+#  Linhas que começam com # são comentários e não fazem nada.
+# ============================================================
+
+fuso: America/Sao_Paulo
+
+resumo:
+  max_por_fonte: 5          # quantas novidades de cada site no máximo
+  # Palavras que ganham ⚠️ no resumo (maiúsculas ou minúsculas tanto faz)
+  destaque:
+    - banned
+    - banimento
+    - banned and restricted
+    - pro tour
+    - rcq
+    - regional championship
+    - prerelease
+    - pré-release
+    - spoiler
+    - release
+
+# ------------------------------------------------------------
+# Sites de notícia. tipo: pagina (lê os links da página) ou rss.
+# padrao = pedaço que o endereço da notícia precisa ter.
+# Para tirar um site, apague o bloco ou ponha # na frente.
+# ------------------------------------------------------------
+fontes:
+  - nome: Magic (site oficial)
+    jogo: Magic
+    tipo: pagina
+    url: https://magic.wizards.com/en/news
+    padrao: /news/
+
+  - nome: Magic (eventos e Pro Tour)
+    jogo: Magic
+    tipo: pagina
+    url: https://magic.gg/news
+    padrao: /news/
+
+  - nome: Lorcana (site oficial)
+    jogo: Lorcana
+    tipo: pagina
+    url: https://www.disneylorcana.com/en-US/news
+    padrao: /news/
+
+  - nome: Naruto Card Game (site oficial)
+    jogo: Naruto
+    tipo: pagina
+    url: https://www.naruto-cardgame.com/
+    padrao: news
+
+# ------------------------------------------------------------
+# Canais do YouTube. Use o @ do canal (o que aparece no endereço
+# youtube.com/@...). Lives agendadas viram eventos na agenda.
+# ------------------------------------------------------------
+youtube:
+  - nome: Magic oficial
+    jogo: Magic
+    canal: "@magic"
+  - nome: Lorcana oficial
+    jogo: Lorcana
+    canal: "@DisneyLorcana"
+
+# ------------------------------------------------------------
+# Datas que você quer na agenda e nos lembretes.
+# data: AAAA-MM-DD   hora: HH:MM (opcional; sem hora = dia inteiro)
+# ------------------------------------------------------------
+eventos:
+  - nome: Exemplo de pré-release (apague ou troque)
+    data: 2027-01-16
+    hora: "10:00"
+    jogo: Magic
+    local: Loja
+
+# ------------------------------------------------------------
+# Preços
+# ------------------------------------------------------------
+precos:
+  # Cartas de Magic que sobem e descem no MTGGoldfish (dólar, papel).
+  goldfish:
+    formatos: [standard, modern, commander]
+    quantos: 3                # quantas de cada formato (subindo e caindo)
+
+  # Suas cartas. O robô guarda o preço de cada dia e avisa quando
+  # mudar mais que o limite. Preço em dólar (Scryfall e Lorcast).
+  limite_percentual: 10
+  cartas_magic:
+    # - Sheoldred, the Apocalypse
+    # - The One Ring
+  cartas_lorcana:
+    # - Elsa - Spirit of Winter
+
+  # LigaMagic: a Liga costuma bloquear robôs. Deixe true para o robô
+  # tentar uma vez por dia e contar no resumo se conseguiu.
+  liga_teste: true
+
+# Aviso antes de cada evento com hora (em minutos)
+lembrete_minutos: 60

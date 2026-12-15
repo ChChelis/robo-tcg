@@ -1,0 +1,51 @@
+name: Robô de TCG
+
+on:
+  schedule:
+    - cron: "0 10 * * *"        # resumo: 7h de Brasília
+    - cron: "5 11-23,0-2 * * *" # lembretes: de hora em hora, 8h às 23h
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "resumo, teste ou lembretes"
+        default: teste
+
+permissions:
+  contents: write
+
+concurrency:
+  group: robo
+  cancel-in-progress: false
+
+jobs:
+  rodar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Rodar
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            MODO="${{ github.event.inputs.modo }}"
+          elif [ "${{ github.event.schedule }}" = "0 10 * * *" ]; then
+            MODO=resumo
+          else
+            MODO=lembretes
+          fi
+          python robo.py "$MODO"
+      - name: Guardar o que já foi visto
+        run: |
+          git config user.name "robo-tcg"
+          git config user.email "robo-tcg@users.noreply.github.com"
+          if [ -f estado.json ]; then git add estado.json; fi
+          git add docs || true
+          git diff --cached --quiet || git commit -m "robô: atualização automática"
+          git push || true
