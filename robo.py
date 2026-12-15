@@ -76,6 +76,50 @@ def limpar_titulo(t):
     return t if len(t) <= 110 else t[:107].rsplit(" ", 1)[0] + "…"
 
 
+ESTADOS = {
+    "banned": ("🚫", "banida"), "unbanned": ("🔓", "desbanida"),
+    "restricted": ("⚠️", "restrita"), "unrestricted": ("🔓", "liberada da restrição"),
+    "suspended": ("⏸", "suspensa"), "unsuspended": ("▶️", "volta a ser legal"),
+}
+
+
+def mudancas_de_lista(corpo):
+    """Acha frases do tipo "Griselbrand is unbanned." (anúncios de banimento) e devolve
+    linhas prontas: "🔓 Griselbrand: desbanida (Commander)". Também pega a data de validade."""
+    linhas, vistas = [], set()
+    padrao = re.compile(r"([A-Z][^.;:!?]{1,120}?)\s+(?:is|are)\s+(?:now\s+)?(un)?(banned|restricted|suspended)\b", re.I)
+    for el in corpo.find_all(["li", "p"]):
+        txt = " ".join(el.get_text(" ", strip=True).split())
+        if len(txt) > 400:
+            continue
+        for m in padrao.finditer(txt):
+            nomes = re.split(r",\s*(?:and\s+)?|\s+and\s+", m.group(1).strip())
+            if any(len(n) > 60 or n.lower().startswith(("we ", "this ", "it ", "that ", "there ")) for n in nomes):
+                continue
+            chave = ((m.group(2) or "") + m.group(3)).lower()
+            emoji, palavra = ESTADOS.get(chave, ("•", chave))
+            fmt = ""
+            ant = el.find_previous(["strong", "b", "h2", "h3"])
+            if ant:
+                at = " ".join(ant.get_text(" ", strip=True).split())
+                if 2 < len(at) < 40 and not padrao.search(at):
+                    fmt = re.sub(r"^(Banned|Unbanned|Restricted)\s*:\s*", "", at)
+            for n in nomes:
+                linha = f"{emoji} {n.strip()}: {palavra}" + (f" ({fmt})" if fmt and fmt.lower() != n.strip().lower() else "")
+                if linha not in vistas:
+                    vistas.add(linha)
+                    linhas.append(linha)
+    data = re.search(r"Effective date[:\s]+([A-Z][a-z]+ \d{1,2}, \d{4})", corpo.get_text(" ", strip=True))
+    if linhas and data:
+        try:
+            d = dt.datetime.strptime(data.group(1), "%B %d, %Y")
+            meses = "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro".split()
+            linhas.append(f"📅 Vale a partir de {d.day} de {meses[d.month - 1]} de {d.year}")
+        except ValueError:
+            linhas.append("📅 Vale a partir de " + data.group(1))
+    return linhas[:12]
+
+
 def resumo_do_artigo(url):
     """Título e 1 ou 2 frases do próprio artigo (descrição da página ou 1º parágrafo)."""
     soup = BeautifulSoup(baixar(url).text, "html.parser")
@@ -98,11 +142,13 @@ def resumo_do_artigo(url):
             if len(t) >= 80 and "cookie" not in t.lower():
                 texto = t
                 break
+    soup_corpo = soup.find("article") or soup.find("main") or soup
+    pontos = mudancas_de_lista(soup_corpo)
     if len(texto) > 320:
         corte = texto[:320]
         fim = max(corte.rfind(". "), corte.rfind("! "), corte.rfind("? "))
         texto = corte[:fim + 1] if fim > 120 else corte.rsplit(" ", 1)[0] + "…"
-    return titulo, texto
+    return titulo, texto, pontos
 
 
 GLOSSARIO = {}
@@ -218,7 +264,7 @@ def coletar_noticias(cfg, est, avisos, marcar):
         for i in novos[:maxn]:
             i["fonte"] = nome
             try:
-                t, texto = resumo_do_artigo(i["link"])
+                t, texto, i["pontos"] = resumo_do_artigo(i["link"])
                 if t and len(t) >= 8:
                     i["titulo"] = limpar_titulo(re.sub(r"\s*[|–-]\s*(Magic: The Gathering|Disney Lorcana.*|NARUTO.*|MAGIC\.GG)$", "", t, flags=re.I))
                 i["texto"] = texto
@@ -590,8 +636,10 @@ def modo_resumo(marcar=True):
         for i in noticias.get(jogo, []):
             marca = "⚠️ " if tem_destaque(i.get("orig", "") + " " + i["titulo"] + " " + i.get("texto", ""), palavras) else ""
             out += ["", f'{marca}<b><a href="{e(i["link"])}">{e(i["titulo"])}</a></b>']
-            if i.get("texto"):
+            if i.get("texto") and not i.get("pontos"):
                 out.append(e(i["texto"]))
+            if i.get("pontos"):
+                out += [e(x) for x in i["pontos"]]
         vids = videos.get(jogo, [])
         if vids:
             out += ["", "🎬 <b>Vídeos novos</b>"] + [
