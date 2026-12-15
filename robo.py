@@ -280,6 +280,8 @@ def goldfish(cfg, avisos):
                 nome = max(cel, key=lambda c: len(re.sub(r"[\d.,+$%-]", "", c)))
                 nome = re.sub(r"^.*?Create Price Alert\s*", "", nome)
                 nome = re.sub(r"\s*#\S+", "", nome).strip()
+                if any(l.startswith(nome + " ") for l in linhas):
+                    continue
                 linhas.append(f"{nome} {pct}".strip())
                 if len(linhas) >= g.get("quantos", 3):
                     break

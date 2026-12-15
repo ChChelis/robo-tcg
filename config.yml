@@ -49,7 +49,7 @@ fontes:
   - nome: Naruto Card Game (site oficial)
     jogo: Naruto
     tipo: pagina
-    url: https://www.naruto-cardgame.com/
+    url: https://www.naruto-cardgame.com/en/
     padrao: news
 
 # ------------------------------------------------------------
@@ -59,7 +59,7 @@ fontes:
 youtube:
   - nome: Magic oficial
     jogo: Magic
-    canal: "@magic"
+    canal: "@MagicTheGathering"
   - nome: Lorcana oficial
     jogo: Lorcana
     canal: "@DisneyLorcana"
