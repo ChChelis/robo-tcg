@@ -98,6 +98,12 @@ precos:
 
   # Suas cartas. O robô guarda o preço de cada dia e avisa quando
   # mudar mais que o limite. Preço em dólar (Scryfall e Lorcast).
+  # Lorcana: maiores altas e baixas do dia pelo preço de mercado do TCGplayer
+  lorcana_tcgplayer:
+    ligado: true
+    min_preco: 1      # ignora cartas abaixo de US$ 1 (muda muito por centavos)
+    quantos: 5
+
   limite_percentual: 10
   cartas_magic:
     # - Sheoldred, the Apocalypse
@@ -107,7 +113,7 @@ precos:
 
   # LigaMagic: a Liga costuma bloquear robôs. Deixe true para o robô
   # tentar uma vez por dia e contar no resumo se conseguiu.
-  liga_teste: true
+  liga_teste: false   # a Liga bloqueia servidores; deixe false
 
 # Aviso antes de cada evento com hora (em minutos)
 lembrete_minutos: 60

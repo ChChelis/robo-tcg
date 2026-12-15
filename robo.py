@@ -43,6 +43,7 @@ def carregar_estado():
 
 
 def salvar_estado(est):
+    est.pop("_salvar_lorcana", None)
     ESTADO.write_text(json.dumps(est, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
 
 
@@ -399,10 +400,55 @@ def preco_lorcast(nome):
     return float(p["usd"]) if p.get("usd") else None
 
 
+def lorcana_tcgplayer(cfg, est, avisos, marcar):
+    """Altas e baixas do dia na Lorcana pelo preço de mercado do TCGplayer (que a Lorcast repassa).
+    Compara com o preço guardado ontem. Devolve {"sobe": [...], "cai": [...]} com (nome, pct, preco)."""
+    cf = (cfg.get("precos") or {}).get("lorcana_tcgplayer") or {}
+    if not cf.get("ligado", True):
+        return None
+    minimo = float(cf.get("min_preco", 1))
+    quantos = int(cf.get("quantos", 5))
+    try:
+        sets = baixar("https://api.lorcast.com/v0/sets", headers={"Accept": "application/json"}).json()
+        sets = sets.get("results", sets) if isinstance(sets, dict) else sets
+    except Exception as ex:  # noqa: BLE001
+        avisos.append(f"Lorcana (TCGplayer): não abriu ({resumo_erro(ex)})")
+        return None
+    atuais = {}
+    for st in sets:
+        try:
+            cartas = baixar(f"https://api.lorcast.com/v0/sets/{st['id']}/cards",
+                            headers={"Accept": "application/json"}).json()
+        except Exception:  # noqa: BLE001
+            continue
+        time.sleep(0.12)
+        cartas = cartas.get("results", cartas) if isinstance(cartas, dict) else cartas
+        for c in cartas or []:
+            nome = c.get("name", "") + (f" - {c['version']}" if c.get("version") else "")
+            p = c.get("prices") or {}
+            for campo, sufixo in (("usd", ""), ("usd_foil", " (foil)")):
+                if p.get(campo):
+                    atuais[f"{c.get('id')}{sufixo}"] = (nome + sufixo, float(p[campo]))
+    antes = est.get("lorcana_precos") or {}
+    DIAG.append(f"Lorcana (TCGplayer): {len(sets)} coleções, {len(atuais)} preços lidos, {len(antes)} guardados de antes")
+    mov = []
+    for k, (nome, preco) in atuais.items():
+        velho = antes.get(k)
+        if velho and max(velho, preco) >= minimo and velho > 0:
+            mov.append((nome, (preco - velho) / velho * 100, preco))
+    if marcar or not antes:
+        est["lorcana_precos"] = {k: v[1] for k, v in atuais.items()}
+        est["_salvar_lorcana"] = True
+    sobe = sorted([m for m in mov if m[1] >= 1], key=lambda m: -m[1])[:quantos]
+    cai = sorted([m for m in mov if m[1] <= -1], key=lambda m: m[1])[:quantos]
+    fmt = lambda m: (m[0], f"{m[1]:+.0f}%", f"{m[2]:.2f}")  # noqa: E731
+    return {"sobe": [fmt(m) for m in sobe], "cai": [fmt(m) for m in cai], "primeiro": not antes}
+
+
 def minhas_cartas(cfg, est, avisos, marcar):
     pc = cfg.get("precos") or {}
     limite = float(pc.get("limite_percentual", 10))
-    saida = []
+    saida = {"Magic": [], "Lorcana": []}
     for jogo, lista, func in (("Magic", pc.get("cartas_magic"), preco_scryfall),
                               ("Lorcana", pc.get("cartas_lorcana"), preco_lorcast)):
         for nome in lista or []:
@@ -419,7 +465,7 @@ def minhas_cartas(cfg, est, avisos, marcar):
                 var = (atual - antes) / antes * 100
                 if abs(var) >= limite:
                     seta = "📈" if var > 0 else "📉"
-                    saida.append(f"{seta} <b>{e(nome)}</b> {var:+.0f}% · US$ {antes:.2f} → {atual:.2f}")
+                    saida[jogo].append(f"{seta} <b>{e(nome)}</b> {var:+.0f}% · US$ {antes:.2f} → {atual:.2f}")
             if marcar:
                 est["precos"][chave] = atual
     return saida
@@ -520,22 +566,27 @@ def modo_resumo(marcar=True):
     evs = todos_eventos(cfg, est, fuso)
     gold = goldfish(cfg, avisos)
     minhas = minhas_cartas(cfg, est, avisos, marcar)
+    lorc = lorcana_tcgplayer(cfg, est, avisos, marcar)
     liga = teste_liga(cfg, avisos)
     palavras = (cfg.get("resumo") or {}).get("destaque")
 
     hoje, amanha = agora.date(), agora.date() + dt.timedelta(days=1)
-    out = [f"<b>Resumo TCG · {agora:%d/%m}</b>"]
+    msgs = []
     ev_hoje = [x for x in evs if x["data"] == hoje]
     ev_amanha = [x for x in evs if x["data"] == amanha]
     prox = [x for x in evs if amanha < x["data"] <= hoje + dt.timedelta(days=14)]
-    if ev_hoje:
-        out += ["", "<b>📅 Hoje</b>"] + [fmt_ev(x) for x in ev_hoje]
-    if ev_amanha:
-        out += ["", "<b>⏰ Amanhã, não esquece</b>"] + [fmt_ev(x) for x in ev_amanha]
-    if prox:
-        out += ["", "<b>🗓 Próximos 14 dias</b>"] + [f"• {x['data']:%d/%m} " + fmt_ev(x)[2:] for x in prox[:8]]
+    if ev_hoje or ev_amanha or prox:
+        out = [f"<b>📅 AGENDA TCG · {agora:%d/%m}</b>"]
+        if ev_hoje:
+            out += ["", "<b>Hoje</b>"] + [fmt_ev(x) for x in ev_hoje]
+        if ev_amanha:
+            out += ["", "<b>⏰ Amanhã, não esquece</b>"] + [fmt_ev(x) for x in ev_amanha]
+        if prox:
+            out += ["", "<b>Próximos 14 dias</b>"] + [f"• {x['data']:%d/%m} " + fmt_ev(x)[2:] for x in prox[:8]]
+        msgs.append(out)
+
     for jogo in sorted(set(noticias) | set(videos)):
-        out += ["", f"<b>📰 {e(jogo).upper()}</b>"]
+        out = [f"<b>📰 {e(jogo).upper()} · {agora:%d/%m}</b>"]
         for i in noticias.get(jogo, []):
             marca = "⚠️ " if tem_destaque(i.get("orig", "") + " " + i["titulo"] + " " + i.get("texto", ""), palavras) else ""
             out += ["", f'{marca}<b><a href="{e(i["link"])}">{e(i["titulo"])}</a></b>']
@@ -545,29 +596,54 @@ def modo_resumo(marcar=True):
         if vids:
             out += ["", "🎬 <b>Vídeos novos</b>"] + [
                 f'• <a href="{e(v["link"])}">{e(v["titulo"])}</a>' for v in vids]
-    if gold or minhas:
-        out += ["", "<b>💲 PREÇOS</b> <i>(dólar)</i>"]
-        if minhas:
-            out += ["", "<b>Suas cartas</b>"] + minhas
-        for bl in gold:
-            out += ["", f"<b>{e(bl['fmt'].capitalize())}</b> <i>(MTGGoldfish, hoje)</i>"]
-            for seta, chave in (("📈", "sobe"), ("📉", "cai")):
-                for nome, pct, preco in bl[chave]:
-                    extra = f" · US$ {e(preco)}" if preco else ""
-                    out.append(f"{seta} <b>{e(nome)}</b> {e(pct)}{extra}")
-    if liga:
-        out += ["", f"🔎 Teste da Liga: {e(liga)}"]
-    if not any((ev_hoje, ev_amanha, prox, noticias, videos, gold, minhas)):
-        out += ["", "Nada novo hoje."]
-    if avisos:
-        out += ["", "<i>Não consegui ler:</i>"] + [f"<i>• {e(a)}</i>" for a in avisos]
-    if not marcar and DIAG:
-        out += ["", "<i>Diagnóstico (só no teste):</i>"] + [f"<i>• {e(d)}</i>" for d in DIAG]
+        msgs.append(out)
 
-    texto = "\n".join(out)
-    if not marcar:
-        print(texto)
-    enviar(est, texto)
+    def linhas_mov(sobe, cai):
+        return ([f"📈 <b>{e(n)}</b> {e(p)}" + (f" · US$ {e(v)}" if v else "") for n, p, v in sobe] +
+                [f"📉 <b>{e(n)}</b> {e(p)}" + (f" · US$ {e(v)}" if v else "") for n, p, v in cai])
+
+    if gold or minhas["Magic"]:
+        out = [f"<b>💲 PREÇOS MAGIC · {agora:%d/%m}</b> <i>(dólar)</i>"]
+        if minhas["Magic"]:
+            out += ["", "<b>Suas cartas</b>"] + minhas["Magic"]
+        for bl in gold:
+            out += ["", f"<b>{e(bl['fmt'].capitalize())}</b> <i>(MTGGoldfish)</i>"] + linhas_mov(bl["sobe"], bl["cai"])
+        msgs.append(out)
+
+    if lorc or minhas["Lorcana"]:
+        out = [f"<b>💲 PREÇOS LORCANA · {agora:%d/%m}</b> <i>(dólar)</i>"]
+        if minhas["Lorcana"]:
+            out += ["", "<b>Suas cartas</b>"] + minhas["Lorcana"]
+        if lorc:
+            out += ["", "<b>Altas e baixas do dia</b> <i>(TCGplayer)</i>"]
+            mov = linhas_mov(lorc["sobe"], lorc["cai"])
+            if mov:
+                out += mov
+            elif lorc["primeiro"]:
+                out.append("Guardei os preços de hoje; as altas e baixas começam amanhã.")
+            else:
+                out.append("Nenhuma carta mudou mais de 1% desde ontem.")
+        msgs.append(out)
+
+    rodape = []
+    if liga:
+        rodape += [f"🔎 Teste da Liga: {e(liga)}"]
+    if avisos:
+        rodape += ["<i>Não consegui ler:</i>"] + [f"<i>• {e(a)}</i>" for a in avisos]
+    if not marcar and DIAG:
+        rodape += ["<i>Diagnóstico (só no teste):</i>"] + [f"<i>• {e(d)}</i>" for d in DIAG]
+    if not msgs:
+        msgs.append([f"<b>Resumo TCG · {agora:%d/%m}</b>", "", "Nada novo hoje."])
+    if rodape:
+        msgs.append(rodape)
+
+    textos = ["\n".join(m) for m in msgs]
+    texto = "\n\n".join(textos)
+    for t in textos:
+        if not marcar:
+            print(t + "\n-----")
+        enviar(est, t)
+        time.sleep(1)
     DOCS.mkdir(exist_ok=True)
     (DOCS / "calendario.ics").write_text(gerar_ics(evs), encoding="utf-8")
     alexa = [{
@@ -580,10 +656,16 @@ def modo_resumo(marcar=True):
     (DOCS / "alexa.json").write_text(json.dumps(alexa, ensure_ascii=False), encoding="utf-8")
     if marcar:
         salvar_estado(est)
-    elif est.get("chat_id"):  # no teste, guarda só o chat do Telegram
+    else:  # no teste, guarda só o chat do Telegram e a primeira foto de preços
         novo = carregar_estado()
-        if novo.get("chat_id") != est["chat_id"]:
+        mudou = False
+        if est.get("chat_id") and novo.get("chat_id") != est["chat_id"]:
             novo["chat_id"] = est["chat_id"]
+            mudou = True
+        if est.get("_salvar_lorcana") and not novo.get("lorcana_precos"):
+            novo["lorcana_precos"] = est["lorcana_precos"]
+            mudou = True
+        if mudou:
             salvar_estado(novo)
 
 
