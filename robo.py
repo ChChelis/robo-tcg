@@ -71,6 +71,7 @@ def limpar_titulo(t):
     t = re.sub(rf"^\s*{MESES}\s+\d{{1,2}},\s+\d{{4}}\s*", "", t)
     t = re.sub(r"^\s*\d{1,2}/\d{1,2}/\d{2,4}\s*", "", t)
     t = re.sub(rf"\s+(EVENTS?|NEWS|PRODUCTS?|INFORMATION)?\s*{MESES}\s+\d{{1,2}},\s+\d{{4}}\s*$", "", t, flags=re.I)
+    t = re.sub(r"\s*[–—-]\s*$", "", t)
     return t if len(t) <= 110 else t[:107].rsplit(" ", 1)[0] + "…"
 
 
@@ -108,6 +109,7 @@ def traduzir(texto, alvo="pt"):
     Se as duas falharem, devolve o texto original."""
     if not texto or not alvo:
         return texto
+    erros = []
     try:
         r = S.get("https://translate.googleapis.com/translate_a/single",
                   params={"client": "gtx", "sl": "auto", "tl": alvo, "dt": "t", "q": texto}, timeout=20)
@@ -117,17 +119,19 @@ def traduzir(texto, alvo="pt"):
             if dados[2] == alvo or (isinstance(dados[2], str) and dados[2].startswith(alvo)):
                 return texto
             return "".join(seg[0] for seg in dados[0] if seg and seg[0])
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as ex:  # noqa: BLE001
+        erros.append("Google " + resumo_erro(ex) + " " + (r.text[:80] if "r" in locals() else ""))
     try:
         r = S.get("https://api.mymemory.translated.net/get",
                   params={"q": texto[:480], "langpair": f"en|{alvo}"}, timeout=20)
         t = (r.json().get("responseData") or {}).get("translatedText")
         if t and "MYMEMORY WARNING" not in t:
             return html.unescape(t)
-    except Exception:  # noqa: BLE001
-        pass
-    DIAG.append("Tradução falhou em: " + texto[:60])
+        erros.append("MyMemory " + r.text[:120])
+    except Exception as ex:  # noqa: BLE001
+        erros.append("MyMemory " + resumo_erro(ex))
+    if not any(d.startswith("Tradução falhou") for d in DIAG):
+        DIAG.append("Tradução falhou: " + " / ".join(erros))
     return texto
 
 
