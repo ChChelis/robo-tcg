@@ -354,8 +354,14 @@ def chat_id(est):
     cid = os.environ.get("TELEGRAM_CHAT_ID") or est.get("chat_id")
     if cid:
         return cid
-    tok = os.environ["TELEGRAM_TOKEN"]
+    tok = os.environ["TELEGRAM_TOKEN"].strip()
+    eu = S.get(f"https://api.telegram.org/bot{tok}/getMe", timeout=25).json()
+    if not eu.get("ok"):
+        raise SystemExit(f"O Telegram recusou o token ({eu.get('description', 'sem detalhe')}). "
+                         "Confira o segredo TELEGRAM_TOKEN.")
     r = S.get(f"https://api.telegram.org/bot{tok}/getUpdates", timeout=25).json()
+    print(f"Bot @{eu['result'].get('username')}: {len(r.get('result', []))} mensagem(ns) recebida(s). "
+          f"{'' if r.get('ok') else r.get('description', '')}")
     for u in reversed(r.get("result", [])):
         msg = u.get("message") or {}
         if (msg.get("chat") or {}).get("type") == "private":
@@ -365,7 +371,7 @@ def chat_id(est):
 
 
 def enviar(est, texto):
-    tok = os.environ.get("TELEGRAM_TOKEN")
+    tok = (os.environ.get("TELEGRAM_TOKEN") or "").strip()
     if not tok:
         print(texto)
         return
