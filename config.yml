@@ -18,6 +18,7 @@ resumo:
     "Cartão": "Carta"
     "cartão": "carta"
     "Mergulhe na reunião": "Dive Into the Gathering"
+    "promocional de férias": "promocional de fim de ano"
   # Palavras que ganham ⚠️ no resumo (maiúsculas ou minúsculas tanto faz)
   destaque:
     - banned
@@ -61,7 +62,7 @@ fontes:
     tipo: pagina
     url: https://www.naruto-cardgame.com/en/
     padrao: news
-    excluir: [EVENTS]   # deixa de fora estandes em eventos de anime; fica só notícia do jogo
+    excluir: [EVENTS, article-list]   # deixa de fora estandes em eventos de anime; fica só notícia do jogo
 
 # ------------------------------------------------------------
 # Canais do YouTube. Use o @ do canal (o que aparece no endereço
