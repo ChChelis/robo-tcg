@@ -24,7 +24,7 @@ Abra o `config.yml` no app do GitHub, toque no lápis, edite e salve (Commit). V
 Aba **Actions** › **Robô de TCG** › **Run workflow**. Modo `teste` manda o resumo sem marcar nada como lido; `resumo` é o normal.
 
 ## Agenda
-O arquivo `docs/calendario.ics` fica em `https://SEU-USUARIO.github.io/robo-tcg/calendario.ics`. No Google Agenda pelo navegador: Outras agendas › + › Do URL › cole o endereço. O Google atualiza essas agendas sozinho, mas pode levar algumas horas.
+O arquivo `docs/calendario.ics` fica em `https://chchelis.github.io/robo-tcg/calendario.ics`. No Google Agenda pelo navegador: Outras agendas › + › Do URL › cole o endereço. O Google atualiza essas agendas sozinho, mas pode levar algumas horas.
 
 ## Alexa (opcional)
 `docs/alexa.json` é um feed no formato do Resumo de Notícias da Alexa. Dá para usar numa skill particular criada no console de desenvolvedor da Amazon.
