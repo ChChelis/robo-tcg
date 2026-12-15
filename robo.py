@@ -103,6 +103,34 @@ def resumo_do_artigo(url):
     return titulo, texto
 
 
+def traduzir(texto, alvo="pt"):
+    """Tradução grátis, sem chave: Google Tradutor (endereço público) e, se falhar, MyMemory.
+    Se as duas falharem, devolve o texto original."""
+    if not texto or not alvo:
+        return texto
+    try:
+        r = S.get("https://translate.googleapis.com/translate_a/single",
+                  params={"client": "gtx", "sl": "auto", "tl": alvo, "dt": "t", "q": texto}, timeout=20)
+        r.raise_for_status()
+        dados = r.json()
+        if dados and dados[0]:
+            if dados[2] == alvo or (isinstance(dados[2], str) and dados[2].startswith(alvo)):
+                return texto
+            return "".join(seg[0] for seg in dados[0] if seg and seg[0])
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        r = S.get("https://api.mymemory.translated.net/get",
+                  params={"q": texto[:480], "langpair": f"en|{alvo}"}, timeout=20)
+        t = (r.json().get("responseData") or {}).get("translatedText")
+        if t and "MYMEMORY WARNING" not in t:
+            return html.unescape(t)
+    except Exception:  # noqa: BLE001
+        pass
+    DIAG.append("Tradução falhou em: " + texto[:60])
+    return texto
+
+
 def links_da_pagina(url, padrao, min_partes=0):
     soup = BeautifulSoup(baixar(url).text, "html.parser")
     itens, vistos, todos = [], set(), []
@@ -455,6 +483,13 @@ def modo_resumo(marcar=True):
     # limpa lives que já passaram há mais de 2 dias
     est["eventos_auto"] = {k: v for k, v in est.get("eventos_auto", {}).items()
                            if dt.datetime.fromisoformat(v["inicio"]) > agora - dt.timedelta(days=2)}
+    alvo = (cfg.get("resumo") or {}).get("traduzir", "pt")
+    for lista in list(noticias.values()) + list(videos.values()):
+        for i in lista:
+            i["orig"] = i["titulo"] + " " + i.get("texto", "")
+            i["titulo"] = traduzir(i["titulo"], alvo)
+            if i.get("texto"):
+                i["texto"] = traduzir(i["texto"], alvo)
     evs = todos_eventos(cfg, est, fuso)
     gold = goldfish(cfg, avisos)
     minhas = minhas_cartas(cfg, est, avisos, marcar)
@@ -475,7 +510,7 @@ def modo_resumo(marcar=True):
     for jogo in sorted(set(noticias) | set(videos)):
         out += ["", f"<b>📰 {e(jogo).upper()}</b>"]
         for i in noticias.get(jogo, []):
-            marca = "⚠️ " if tem_destaque(i["titulo"] + " " + i.get("texto", ""), palavras) else ""
+            marca = "⚠️ " if tem_destaque(i.get("orig", "") + " " + i["titulo"] + " " + i.get("texto", ""), palavras) else ""
             out += ["", f'{marca}<b><a href="{e(i["link"])}">{e(i["titulo"])}</a></b>']
             if i.get("texto"):
                 out.append(e(i["texto"]))

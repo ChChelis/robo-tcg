@@ -8,6 +8,7 @@ fuso: America/Sao_Paulo
 
 resumo:
   max_por_fonte: 5          # quantas novidades de cada site no máximo
+  traduzir: pt              # idioma do resumo; apague a linha para deixar no original
   # Palavras que ganham ⚠️ no resumo (maiúsculas ou minúsculas tanto faz)
   destaque:
     - banned
