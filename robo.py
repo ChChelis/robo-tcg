@@ -446,6 +446,9 @@ def preco_lorcast(nome):
     return float(p["usd"]) if p.get("usd") else None
 
 
+LORC_INDICE = {}  # preenchido por lorcana_tcgplayer; usado para casar sua coleção
+
+
 def lorcana_tcgplayer(cfg, est, avisos, marcar):
     """Altas e baixas do dia na Lorcana pelo preço de mercado do TCGplayer (que a Lorcast repassa).
     Compara com o preço guardado ontem. Devolve {"sobe": [...], "cai": [...]} com (nome, pct, preco)."""
@@ -461,6 +464,7 @@ def lorcana_tcgplayer(cfg, est, avisos, marcar):
         avisos.append(f"Lorcana (TCGplayer): não abriu ({resumo_erro(ex)})")
         return None
     atuais = {}
+    LORC_INDICE.clear()
     for st in sets:
         try:
             cartas = baixar(f"https://api.lorcast.com/v0/sets/{st['id']}/cards",
@@ -472,6 +476,12 @@ def lorcana_tcgplayer(cfg, est, avisos, marcar):
         for c in cartas or []:
             nome = c.get("name", "") + (f" - {c['version']}" if c.get("version") else "")
             p = c.get("prices") or {}
+            info = {"id": c.get("id"), "nome": nome, "set": (c.get("set") or {}).get("code") or st.get("code"),
+                    "num": str(c.get("collector_number") or ""),
+                    "usd": float(p["usd"]) if p.get("usd") else None,
+                    "usd_foil": float(p["usd_foil"]) if p.get("usd_foil") else None}
+            LORC_INDICE[("num", str(info["set"]).lower(), info["num"].lstrip("0").lower())] = info
+            LORC_INDICE.setdefault(("nome", nome.lower()), info)
             for campo, sufixo in (("usd", ""), ("usd_foil", " (foil)")):
                 if p.get(campo):
                     atuais[f"{c.get('id')}{sufixo}"] = (nome + sufixo, float(p[campo]))
@@ -517,6 +527,199 @@ def minhas_cartas(cfg, est, avisos, marcar):
     return saida
 
 
+# ---------------------------------------------------------------- sua coleção (repositório privado)
+# A lista e os preços ficam num repositório PRIVADO. Nada da coleção vai para o
+# log do Actions, para o estado.json ou para docs/ (esses são públicos).
+
+def _gh(cf, metodo, caminho, **kw):
+    tok = (os.environ.get("COLECAO_TOKEN") or "").strip()
+    r = requests.request(metodo, f"https://api.github.com/repos/{cf['repositorio']}/contents/{caminho}",
+                         headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json",
+                                  "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "robo-tcg"},
+                         timeout=30, **kw)
+    return r
+
+
+def _ler_arquivo(cf, caminho):
+    import base64
+    r = _gh(cf, "GET", caminho)
+    if r.status_code == 404:
+        return None, None
+    r.raise_for_status()
+    j = r.json()
+    return base64.b64decode(j["content"]).decode("utf-8-sig"), j["sha"]
+
+
+def _gravar_arquivo(cf, caminho, texto, sha, msg):
+    import base64
+    corpo = {"message": msg, "content": base64.b64encode(texto.encode("utf-8")).decode()}
+    if sha:
+        corpo["sha"] = sha
+    _gh(cf, "PUT", caminho, json=corpo).raise_for_status()
+
+
+def _csvs(cf, pasta):
+    r = _gh(cf, "GET", pasta)
+    if r.status_code == 404:
+        return []
+    r.raise_for_status()
+    saida = []
+    for it in r.json():
+        if it.get("type") == "file" and it["name"].lower().endswith(".csv"):
+            txt, _ = _ler_arquivo(cf, it["path"])
+            if txt:
+                saida.append(txt)
+    return saida
+
+
+def _col(linha, *nomes):
+    baixo = {k.strip().lower(): v for k, v in linha.items() if k}
+    for n in nomes:
+        if baixo.get(n) not in (None, ""):
+            return baixo[n].strip()
+    return ""
+
+
+def _qtd(txt):
+    try:
+        return max(1, int(float(txt)))
+    except ValueError:
+        return 1
+
+
+def _magic_da_colecao(textos):
+    import csv, io
+    cartas = {}
+    for t in textos:
+        for l in csv.DictReader(io.StringIO(t)):
+            sid = _col(l, "scryfall id", "scryfall_id")
+            if not sid:
+                continue
+            acab = _col(l, "foil", "finish").lower()
+            acab = "etched" if "etched" in acab else ("foil" if acab in ("foil", "true", "yes", "1") else "normal")
+            k = f"{sid}:{acab}"
+            cartas.setdefault(k, {"id": sid, "acab": acab, "qtd": 0})["qtd"] += _qtd(_col(l, "quantity", "qty", "count") or "1")
+    return cartas
+
+
+def _precos_magic(cartas):
+    ids = sorted({c["id"] for c in cartas.values()})
+    achadas = {}
+    for i in range(0, len(ids), 75):
+        r = requests.post("https://api.scryfall.com/cards/collection",
+                          json={"identifiers": [{"id": x} for x in ids[i:i + 75]]},
+                          headers={"User-Agent": "robo-tcg/1.0", "Accept": "application/json"}, timeout=40)
+        r.raise_for_status()
+        for c in r.json().get("data", []):
+            achadas[c["id"]] = c
+        time.sleep(0.15)
+    saida = {}
+    for k, c in cartas.items():
+        sc = achadas.get(c["id"])
+        if not sc:
+            continue
+        p = sc.get("prices") or {}
+        campo = {"normal": "usd", "foil": "usd_foil", "etched": "usd_etched"}[c["acab"]]
+        if not p.get(campo):
+            continue
+        extra = "" if c["acab"] == "normal" else f", {c['acab']}"
+        saida[f"m:{k}"] = {"nome": sc.get("name", "?"), "onde": f"{sc.get('set', '').upper()} #{sc.get('collector_number', '')}{extra}",
+                           "preco": float(p[campo]), "qtd": c["qtd"], "link": sc.get("scryfall_uri", "")}
+    return saida
+
+
+def _precos_lorcana(textos):
+    import csv, io
+    saida, sem_par = {}, 0
+    for t in textos:
+        for l in csv.DictReader(io.StringIO(t)):
+            nome = _col(l, "name", "card name", "card", "nome")
+            ver = _col(l, "version", "subtitle", "versão")
+            if nome and ver and " - " not in nome:
+                nome = f"{nome} - {ver}"
+            st = _col(l, "set", "set code", "set number", "set id", "edição").lower()
+            num = _col(l, "number", "card number", "collector number", "collector_number", "número").lstrip("0").lower()
+            foil = any(x in _col(l, "foil", "variant", "finish", "printing").lower() for x in ("foil", "true", "yes"))
+            info = LORC_INDICE.get(("num", st, num)) if st and num else None
+            info = info or (LORC_INDICE.get(("nome", nome.lower())) if nome else None)
+            if not info:
+                sem_par += 1
+                continue
+            preco = info["usd_foil"] if foil else info["usd"]
+            if not preco:
+                continue
+            k = f"l:{info['id']}:{'foil' if foil else 'normal'}"
+            item = saida.setdefault(k, {"nome": info["nome"], "onde": f"{str(info['set']).upper()} #{info['num']}{', foil' if foil else ''}",
+                                        "preco": preco, "qtd": 0, "link": ""})
+            item["qtd"] += _qtd(_col(l, "quantity", "qty", "count", "quantidade") or "1")
+    return saida, sem_par
+
+
+def colecao(cfg, marcar, agora):
+    """Devolve (texto da mensagem ou None, aviso curto sem nomes de cartas)."""
+    cf = cfg.get("colecao") or {}
+    if not cf.get("ligado"):
+        return None, None
+    if not (os.environ.get("COLECAO_TOKEN") or "").strip():
+        return None, "Coleção: falta o segredo COLECAO_TOKEN"
+    alta_dia = float(cf.get("alta_dia", 15))
+    alta_semana = float(cf.get("alta_semana", 30))
+    minimo = float(cf.get("min_preco", 5))
+    try:
+        magic = _precos_magic(_magic_da_colecao(_csvs(cf, "magic")))
+        lorc, sem_par = _precos_lorcana(_csvs(cf, "lorcana")) if LORC_INDICE else ({}, 0)
+        hist_txt, sha = _ler_arquivo(cf, "precos.json")
+    except Exception as ex:  # noqa: BLE001
+        return None, f"Coleção: não consegui ler o repositório privado ({resumo_erro(ex)})"
+    hist = json.loads(hist_txt) if hist_txt else {"dias": {}, "avisado": {}}
+    dias, avisado = hist.setdefault("dias", {}), hist.setdefault("avisado", {})
+    hoje = agora.date().isoformat()
+    tudo = {**magic, **lorc}
+    primeiro = not dias
+    alertas = []
+    for k, c in tudo.items():
+        serie = [x for x in dias.get(k, []) if x[0] != hoje]
+        p = c["preco"]
+        if serie and p >= minimo:
+            ontem = serie[-1][1]
+            semana = min(v for d, v in serie[-7:])
+            sd = (p - ontem) / ontem * 100 if ontem else 0
+            ss = (p - semana) / semana * 100 if semana else 0
+            ja = avisado.get(k)
+            if (sd >= alta_dia or ss >= alta_semana) and not (ja and p < ja[1] * (1 + alta_dia / 100)):
+                base, pct = (ontem, sd) if sd >= alta_dia else (semana, ss)
+                quando = "desde ontem" if sd >= alta_dia else "na semana"
+                alertas.append((pct, k, c, base, quando))
+        if marcar or primeiro:
+            dias[k] = (serie + [[hoje, p]])[-30:]
+    alertas.sort(key=lambda a: -a[0])
+    out = [f"<b>🚨 SUA COLEÇÃO · {agora:%d/%m}</b> <i>(dólar)</i>"]
+    if alertas:
+        out.append("")
+        for pct, k, c, base, quando in alertas[:15]:
+            nome = f'<a href="{e(c["link"])}">{e(c["nome"])}</a>' if c["link"] else e(c["nome"])
+            out.append(f"🚨 <b>{nome}</b> ({e(c['onde'])}) +{pct:.0f}% {quando} · US$ {base:.2f} → {c['preco']:.2f} · você tem {c['qtd']}")
+            if marcar:
+                avisado[k] = [hoje, c["preco"]]
+    valor = sum(c["preco"] * c["qtd"] for c in tudo.values())
+    rodape = f"<i>{len(magic)} cartas de Magic e {len(lorc)} de Lorcana com preço · valor total US$ {valor:,.2f}</i>"
+    if sem_par:
+        rodape += f"\n<i>{sem_par} linha(s) de Lorcana sem par na Lorcast</i>"
+    if primeiro:
+        out += ["", "Guardei os preços de hoje; os alertas começam amanhã.", rodape]
+    elif alertas:
+        out += ["", rodape]
+    else:
+        out = None  # sem alta forte, sem mensagem
+    if marcar or primeiro:
+        try:
+            _gravar_arquivo(cf, "precos.json", json.dumps(hist, ensure_ascii=False, separators=(",", ":")),
+                            sha, "robô: preços da coleção")
+        except Exception as ex:  # noqa: BLE001
+            return ("\n".join(out) if out else None), f"Coleção: não consegui guardar os preços ({resumo_erro(ex)})"
+    return ("\n".join(out) if out else None), None
+
+
 def teste_liga(cfg, avisos):
     if not (cfg.get("precos") or {}).get("liga_teste"):
         return None
@@ -549,10 +752,11 @@ def chat_id(est):
     raise SystemExit("Mande um 'oi' para o seu bot no Telegram e rode de novo.")
 
 
-def enviar(est, texto):
+def enviar(est, texto, privado=False):
     tok = (os.environ.get("TELEGRAM_TOKEN") or "").strip()
     if not tok:
-        print(texto)
+        if not privado:
+            print(texto)
         return
     cid = chat_id(est)
     blocos, atual = [], ""
@@ -614,6 +818,9 @@ def modo_resumo(marcar=True):
     minhas = minhas_cartas(cfg, est, avisos, marcar)
     lorc = lorcana_tcgplayer(cfg, est, avisos, marcar)
     liga = teste_liga(cfg, avisos)
+    msg_colecao, aviso_col = colecao(cfg, marcar, agora)
+    if aviso_col:
+        avisos.append(aviso_col)
     palavras = (cfg.get("resumo") or {}).get("destaque")
 
     hoje, amanha = agora.date(), agora.date() + dt.timedelta(days=1)
@@ -687,6 +894,14 @@ def modo_resumo(marcar=True):
 
     textos = ["\n".join(m) for m in msgs]
     texto = "\n\n".join(textos)
+    if msg_colecao:  # vai só para o Telegram: nunca para o log, o estado ou docs/
+        try:
+            enviar(est, msg_colecao, privado=True)
+        except (Exception, SystemExit):  # noqa: BLE001
+            avisos.append("Coleção: o Telegram não aceitou o alerta")
+        time.sleep(1)
+        if not marcar:
+            print("[mensagem da coleção enviada só no Telegram]\n-----")
     for t in textos:
         if not marcar:
             print(t + "\n-----")

@@ -115,5 +115,15 @@ precos:
   # tentar uma vez por dia e contar no resumo se conseguiu.
   liga_teste: false   # a Liga bloqueia servidores; deixe false
 
+# Sua coleção: alerta 🚨 quando uma carta sua sobe forte.
+# A lista fica no repositório PRIVADO abaixo (pastas magic/ e lorcana/).
+# Precisa do segredo COLECAO_TOKEN no robo-tcg (chave que só abre esse repositório).
+colecao:
+  ligado: true
+  repositorio: ChChelis/robo-tcg-colecao
+  alta_dia: 15      # % de alta desde ontem
+  alta_semana: 30   # % de alta sobre o menor preço dos últimos 7 dias
+  min_preco: 5      # só avisa carta a partir de US$ 5
+
 # Aviso antes de cada evento com hora (em minutos)
 lembrete_minutos: 60
