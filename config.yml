@@ -124,6 +124,7 @@ colecao:
   alta_dia: 15      # % de alta desde ontem
   alta_semana: 30   # % de alta sobre o menor preço dos últimos 7 dias
   min_preco: 5      # só avisa carta a partir de US$ 5
+  cardtrader: true  # soma o preço do CardTrader (precisa do segredo CARDTRADER_TOKEN)
 
 # Aviso antes de cada evento com hora (em minutos)
 lembrete_minutos: 60

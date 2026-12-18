@@ -477,7 +477,7 @@ def lorcana_tcgplayer(cfg, est, avisos, marcar):
             nome = c.get("name", "") + (f" - {c['version']}" if c.get("version") else "")
             p = c.get("prices") or {}
             info = {"id": c.get("id"), "nome": nome, "set": (c.get("set") or {}).get("code") or st.get("code"),
-                    "num": str(c.get("collector_number") or ""),
+                    "num": str(c.get("collector_number") or ""), "tcg": c.get("tcgplayer_id"),
                     "usd": float(p["usd"]) if p.get("usd") else None,
                     "usd_foil": float(p["usd_foil"]) if p.get("usd_foil") else None}
             LORC_INDICE[("num", str(info["set"]).lower(), info["num"].lstrip("0").lower())] = info
@@ -624,7 +624,8 @@ def _precos_magic(cartas):
             continue
         extra = "" if c["acab"] == "normal" else f", {c['acab']}"
         saida[f"m:{k}"] = {"nome": sc.get("name", "?"), "onde": f"{sc.get('set', '').upper()} #{sc.get('collector_number', '')}{extra}",
-                           "preco": float(p[campo]), "qtd": c["qtd"], "link": sc.get("scryfall_uri", "")}
+                           "preco": float(p[campo]), "qtd": c["qtd"], "link": sc.get("scryfall_uri", ""),
+                           "jogo": "magic", "sid": c["id"], "set": sc.get("set", ""), "foil": c["acab"] != "normal"}
     return saida
 
 
@@ -650,9 +651,116 @@ def _precos_lorcana(textos):
                 continue
             k = f"l:{info['id']}:{'foil' if foil else 'normal'}"
             item = saida.setdefault(k, {"nome": info["nome"], "onde": f"{str(info['set']).upper()} #{info['num']}{', foil' if foil else ''}",
-                                        "preco": preco, "qtd": 0, "link": ""})
+                                        "preco": preco, "qtd": 0, "link": "", "jogo": "lorcana",
+                                        "tcg": info.get("tcg"), "nome_base": info["nome"], "foil": foil})
             item["qtd"] += _qtd(_col(l, "quantity", "qty", "count", "quantidade") or "1")
     return saida, sem_par
+
+
+# ---------------------------------------------------------------- CardTrader (preço de quem vende lá)
+CT = "https://api.cardtrader.com/api/v2"
+
+
+def _ct(caminho, **params):
+    tok = (os.environ.get("CARDTRADER_TOKEN") or "").strip()
+    r = requests.get(f"{CT}{caminho}", params=params, timeout=90,
+                     headers={"Authorization": f"Bearer {tok}", "Accept": "application/json", "User-Agent": "robo-tcg"})
+    r.raise_for_status()
+    return r.json()
+
+
+def _ct_lista(j):
+    return j.get("array", j) if isinstance(j, dict) else j
+
+
+def _ct_foil(props):
+    return any(v is True for k, v in (props or {}).items() if "foil" in k.lower())
+
+
+def _ct_preco(produtos, foil):
+    """Média dos 3 anúncios mais baratos em Near Mint (ou melhor), sem graduadas, no acabamento certo."""
+    bons = []
+    for p in produtos or []:
+        pr = p.get("properties_hash") or {}
+        if p.get("graded") or _ct_foil(pr) != foil:
+            continue
+        if pr.get("condition") not in (None, "Near Mint", "Mint"):
+            continue
+        preco = (p.get("price") or {})
+        if preco.get("cents"):
+            bons.append((preco["cents"] / 100, preco.get("currency") or "EUR"))
+    bons.sort()
+    if not bons:
+        return None
+    tres = bons[:3]
+    return sum(x[0] for x in tres) / len(tres), tres[0][1]
+
+
+def precos_cardtrader(itens):
+    """Para cada carta da coleção, o preço no CardTrader. Devolve ({chave: item}, sem_par)."""
+    jogos = {g.get("name", "").lower(): g["id"] for g in _ct_lista(_ct("/games"))}
+    jogos.update({g.get("display_name", "").lower(): g["id"] for g in _ct_lista(_ct("/games"))})
+    id_jogo = {"magic": next((v for k, v in jogos.items() if "magic" in k), None),
+               "lorcana": next((v for k, v in jogos.items() if "lorcana" in k), None)}
+    exps = _ct_lista(_ct("/expansions"))
+    precisa = {j for j in ("magic", "lorcana") if any(i.get("jogo") == j for i in itens.values())}
+    alvo = []  # expansões cujas cartas vamos casar
+    for ex in exps:
+        if ex.get("game_id") == id_jogo["lorcana"] and "lorcana" in precisa:
+            alvo.append(ex)
+        elif ex.get("game_id") == id_jogo["magic"] and "magic" in precisa:
+            sets = {i.get("set", "").lower() for i in itens.values() if i.get("jogo") == "magic"}
+            if str(ex.get("code", "")).lower() in sets:
+                alvo.append(ex)
+    por_tcg, por_sid, por_nome = {}, {}, {}
+    for ex in alvo:
+        try:
+            bps = _ct("/blueprints/export", expansion_id=ex["id"])
+        except Exception:  # noqa: BLE001
+            continue
+        for b in _ct_lista(bps) or []:
+            ref = (b["id"], ex["id"])
+            if b.get("tcg_player_id"):
+                por_tcg[str(b["tcg_player_id"])] = ref
+            if b.get("scryfall_id"):
+                por_sid[b["scryfall_id"]] = ref
+            por_nome.setdefault((b.get("game_id"), str(b.get("name", "")).lower()), []).append(ref)
+        time.sleep(0.06)
+    casados, sem_par = {}, 0
+    for k, i in itens.items():
+        ref = None
+        if i.get("jogo") == "magic":
+            ref = por_sid.get(i.get("sid"))
+        else:
+            ref = por_tcg.get(str(i.get("tcg"))) if i.get("tcg") else None
+            if not ref:
+                cands = por_nome.get((id_jogo["lorcana"], str(i.get("nome_base", "")).lower()), [])
+                ref = cands[0] if len(cands) == 1 else None
+        if ref:
+            casados[k] = ref
+        else:
+            sem_par += 1
+    produtos = {}
+    for exp_id in sorted({r[1] for r in casados.values()}):
+        try:
+            produtos.update({str(b): ps for b, ps in (_ct("/marketplace/products", expansion_id=exp_id) or {}).items()})
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.15)
+    saida = {}
+    for k, (bp, _) in casados.items():
+        i = itens[k]
+        r = _ct_preco(produtos.get(str(bp)), i.get("foil", False))
+        if not r:
+            continue
+        preco, moeda = r
+        saida[f"ct:{k}"] = {"nome": i["nome"], "onde": f"{i['onde']} · CardTrader", "preco": round(preco, 2),
+                            "qtd": i["qtd"], "link": f"https://www.cardtrader.com/cards/{bp}", "moeda": moeda}
+    return saida, sem_par
+
+
+def _moeda(c):
+    return {"USD": "US$", "EUR": "€", "BRL": "R$"}.get(c.get("moeda", "USD"), c.get("moeda", "US$"))
 
 
 def colecao(cfg, marcar, agora):
@@ -675,6 +783,16 @@ def colecao(cfg, marcar, agora):
     dias, avisado = hist.setdefault("dias", {}), hist.setdefault("avisado", {})
     hoje = agora.date().isoformat()
     tudo = {**magic, **lorc}
+    ct, ct_sem, ct_aviso = {}, 0, None
+    if cf.get("cardtrader", True):
+        if (os.environ.get("CARDTRADER_TOKEN") or "").strip():
+            try:
+                ct, ct_sem = precos_cardtrader(tudo)
+            except Exception as ex:  # noqa: BLE001
+                ct_aviso = f"CardTrader: não abriu ({resumo_erro(ex)})"
+        else:
+            ct_aviso = "CardTrader: falta o segredo CARDTRADER_TOKEN"
+    tudo.update(ct)
     primeiro = not dias
     alertas = []
     for k, c in tudo.items():
@@ -694,17 +812,23 @@ def colecao(cfg, marcar, agora):
             dias[k] = (serie + [[hoje, p]])[-30:]
     alertas.sort(key=lambda a: -a[0])
     if not marcar:  # só contagens no log público, nunca nomes
-        print(f"Coleção: {len(magic)} itens de Magic e {len(lorc)} de Lorcana com preço, {sem_par} de Lorcana sem par, {len(alertas)} alerta(s)")
-    out = [f"<b>🚨 SUA COLEÇÃO · {agora:%d/%m}</b> <i>(dólar)</i>"]
+        print(f"Coleção: {len(magic)} itens de Magic e {len(lorc)} de Lorcana com preço, {sem_par} de Lorcana sem par, "
+              f"{len(ct)} com preço no CardTrader ({ct_sem} sem par), {len(alertas)} alerta(s)")
+    out = [f"<b>🚨 SUA COLEÇÃO · {agora:%d/%m}</b>"]
     if alertas:
         out.append("")
         for pct, k, c, base, quando in alertas[:15]:
             nome = f'<a href="{e(c["link"])}">{e(c["nome"])}</a>' if c["link"] else e(c["nome"])
-            out.append(f"🚨 <b>{nome}</b> ({e(c['onde'])}) +{pct:.0f}% {quando} · US$ {base:.2f} → {c['preco']:.2f} · você tem {c['qtd']}")
+            out.append(f"🚨 <b>{nome}</b> ({e(c['onde'])}) +{pct:.0f}% {quando} · {_moeda(c)} {base:.2f} → {c['preco']:.2f} · você tem {c['qtd']}")
             if marcar:
                 avisado[k] = [hoje, c["preco"]]
-    valor = sum(c["preco"] * c["qtd"] for c in tudo.values())
-    rodape = f"<i>{len(magic)} cartas de Magic e {len(lorc)} de Lorcana com preço · valor total US$ {valor:,.2f}</i>"
+    valor = sum(c["preco"] * c["qtd"] for k, c in tudo.items() if not k.startswith("ct:"))
+    rodape = f"<i>{len(magic)} cartas de Magic e {len(lorc)} de Lorcana com preço · valor total US$ {valor:,.2f} (TCGplayer)</i>"
+    if ct:
+        moedas = {c.get("moeda") for c in ct.values()}
+        v_ct = sum(c["preco"] * c["qtd"] for c in ct.values())
+        rodape += f"\n<i>{len(ct)} com preço no CardTrader"
+        rodape += f" · {_moeda(next(iter(ct.values())))} {v_ct:,.2f}</i>" if len(moedas) == 1 else "</i>"
     if sem_par:
         rodape += f"\n<i>{sem_par} linha(s) de Lorcana sem par na Lorcast</i>"
     if primeiro:
@@ -719,7 +843,7 @@ def colecao(cfg, marcar, agora):
                             sha, "robô: preços da coleção")
         except Exception as ex:  # noqa: BLE001
             return ("\n".join(out) if out else None), f"Coleção: não consegui guardar os preços ({resumo_erro(ex)})"
-    return ("\n".join(out) if out else None), None
+    return ("\n".join(out) if out else None), ct_aviso
 
 
 def teste_liga(cfg, avisos):

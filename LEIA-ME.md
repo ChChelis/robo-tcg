@@ -13,7 +13,7 @@ Todo dia às 7h ele manda no seu Telegram as notícias de Magic, Lorcana e Narut
 | Agenda e lembretes | lista `eventos` do config.yml + lives agendadas |
 | Cartas subindo e caindo | MTGGoldfish (dólar, papel, de um dia para o outro) |
 | Suas cartas | Scryfall (Magic) e Lorcast (Lorcana), em dólar |
-| 🚨 Sua coleção | lista no repositório privado robo-tcg-colecao; preços do Scryfall (Magic) e do TCGplayer via Lorcast (Lorcana) |
+| 🚨 Sua coleção | lista no repositório privado robo-tcg-colecao; preços do Scryfall (Magic) e do TCGplayer via Lorcast (Lorcana); CardTrader pela média dos 3 anúncios mais baratos em Near Mint (segredo CARDTRADER_TOKEN) |
 | Teste da Liga | uma tentativa por dia de abrir a LigaMagic |
 
 O 🚨 chega numa mensagem separada quando uma carta sua sobe `alta_dia`% desde ontem ou `alta_semana`% sobre o menor preço da semana, e vale pelo menos `min_preco` dólares (bloco `colecao` do config.yml). A lista da coleção nunca aparece aqui no repositório público nem nos registros do Actions.
