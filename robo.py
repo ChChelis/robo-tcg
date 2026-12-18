@@ -637,7 +637,7 @@ def _precos_lorcana(textos):
             ver = _col(l, "version", "subtitle", "versão")
             if nome and ver and " - " not in nome:
                 nome = f"{nome} - {ver}"
-            st = _col(l, "set", "set code", "set number", "set id", "edição").lower()
+            st = re.sub(r"^lor", "", _col(l, "set", "set code", "set number", "set id", "edição").lower())  # LigaLorcana usa LOR13
             num = _col(l, "number", "card number", "collector number", "collector_number", "número").lstrip("0").lower()
             foil = any(x in _col(l, "foil", "variant", "finish", "printing").lower() for x in ("foil", "true", "yes"))
             info = LORC_INDICE.get(("num", st, num)) if st and num else None
@@ -693,6 +693,8 @@ def colecao(cfg, marcar, agora):
         if marcar or primeiro:
             dias[k] = (serie + [[hoje, p]])[-30:]
     alertas.sort(key=lambda a: -a[0])
+    if not marcar:  # só contagens no log público, nunca nomes
+        print(f"Coleção: {len(magic)} itens de Magic e {len(lorc)} de Lorcana com preço, {sem_par} de Lorcana sem par, {len(alertas)} alerta(s)")
     out = [f"<b>🚨 SUA COLEÇÃO · {agora:%d/%m}</b> <i>(dólar)</i>"]
     if alertas:
         out.append("")
