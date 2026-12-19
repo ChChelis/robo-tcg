@@ -2,12 +2,18 @@ name: Robô de TCG
 
 on:
   schedule:
-    - cron: "0 10 * * *"        # resumo: 7h de Brasília
+    # preços 6 vezes entre 10h e 17h de Brasília (UTC-3); notícias só na primeira e na última
+    - cron: "0 13 * * *"        # 10h00: notícias + preços
+    - cron: "24 14 * * *"       # 11h24: só preços
+    - cron: "48 15 * * *"       # 12h48: só preços
+    - cron: "12 17 * * *"       # 14h12: só preços
+    - cron: "36 18 * * *"       # 15h36: só preços
+    - cron: "0 20 * * *"        # 17h00: notícias + preços
     - cron: "5 11-23,0-2 * * *" # lembretes: de hora em hora, 8h às 23h
   workflow_dispatch:
     inputs:
       modo:
-        description: "resumo, teste ou lembretes"
+        description: "resumo, precos, teste, teste-precos ou lembretes"
         default: teste
 
 permissions:
@@ -37,8 +43,10 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             MODO="${{ github.event.inputs.modo }}"
-          elif [ "${{ github.event.schedule }}" = "0 10 * * *" ]; then
+          elif [ "${{ github.event.schedule }}" = "0 13 * * *" ] || [ "${{ github.event.schedule }}" = "0 20 * * *" ]; then
             MODO=resumo
+          elif [ "${{ github.event.schedule }}" != "5 11-23,0-2 * * *" ]; then
+            MODO=precos
           else
             MODO=lembretes
           fi

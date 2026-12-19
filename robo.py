@@ -1,7 +1,8 @@
 """Robô de TCG: resumo diário e lembretes pelo Telegram.
 
 Uso:
-  python robo.py resumo      # resumo da manhã
+  python robo.py resumo      # notícias + preços (10h e 17h)
+  python robo.py precos      # só preços que mudaram US$ 1 ou mais (rodadas do meio)
   python robo.py lembretes   # roda de hora em hora e avisa eventos próximos
   python robo.py teste       # resumo sem marcar nada como lido
 """
@@ -391,9 +392,28 @@ def ics_txt(t):
 
 # ---------------------------------------------------------------- preços
 
-def goldfish(cfg, avisos):
+def variacao_minima(cfg):
+    return float((cfg.get("precos") or {}).get("variacao_minima", 1))
+
+
+def mudou_o_bastante(preco, ultimo, minimo):
+    """Só conta se o preço andou pelo menos `minimo` dólares desde a última vez que a carta apareceu.
+    Carta que nunca apareceu conta como se valesse 0."""
+    return abs(preco - (ultimo or 0)) >= minimo
+
+
+def _num(txt):
+    try:
+        return float(str(txt).replace(",", "").replace("$", "").strip())
+    except ValueError:
+        return None
+
+
+def goldfish(cfg, avisos, est=None, marcar=False):
     """Lista de blocos: {"fmt", "sobe": [(nome, pct, preco)], "cai": [...]}"""
     g = (cfg.get("precos") or {}).get("goldfish") or {}
+    minimo = variacao_minima(cfg)
+    vistos = est.setdefault("goldfish_ultimo", {}) if est is not None else {}
     saida = []
     for fmt in g.get("formatos") or []:
         bloco = {"fmt": fmt, "sobe": [], "cai": []}
@@ -416,6 +436,11 @@ def goldfish(cfg, avisos):
                 preco = precos[-1].replace("$", "").strip() if precos else ""
                 if any(x[0] == nome for x in bloco[chave]):
                     continue
+                v = _num(preco)
+                if v is None or not mudou_o_bastante(v, vistos.get(nome), minimo):
+                    continue
+                if marcar:
+                    vistos[nome] = v
                 bloco[chave].append((nome, pct, preco))
                 if len(bloco[chave]) >= g.get("quantos", 3):
                     break
@@ -485,25 +510,35 @@ def lorcana_tcgplayer(cfg, est, avisos, marcar):
             for campo, sufixo in (("usd", ""), ("usd_foil", " (foil)")):
                 if p.get(campo):
                     atuais[f"{c.get('id')}{sufixo}"] = (nome + sufixo, float(p[campo]))
+    # "lorcana_precos" guarda o preço de cada carta na última vez que ela apareceu na mensagem
     antes = est.get("lorcana_precos") or {}
     DIAG.append(f"Lorcana (TCGplayer): {len(sets)} coleções, {len(atuais)} preços lidos, {len(antes)} guardados de antes")
-    mov = []
-    for k, (nome, preco) in atuais.items():
-        velho = antes.get(k)
-        if velho and max(velho, preco) >= minimo and velho > 0:
-            mov.append((nome, (preco - velho) / velho * 100, preco))
-    if marcar or not antes:
+    if not antes:  # primeira vez: só guarda
         est["lorcana_precos"] = {k: v[1] for k, v in atuais.items()}
         est["_salvar_lorcana"] = True
-    sobe = sorted([m for m in mov if m[1] >= 1], key=lambda m: -m[1])[:quantos]
-    cai = sorted([m for m in mov if m[1] <= -1], key=lambda m: m[1])[:quantos]
-    fmt = lambda m: (m[0], f"{m[1]:+.0f}%", f"{m[2]:.2f}")  # noqa: E731
-    return {"sobe": [fmt(m) for m in sobe], "cai": [fmt(m) for m in cai], "primeiro": not antes}
+        return {"sobe": [], "cai": [], "novas": [], "primeiro": True}
+    vmin = variacao_minima(cfg)
+    mov = []
+    for k, (nome, preco) in atuais.items():
+        velho = antes.get(k) or 0
+        if max(velho, preco) >= minimo and mudou_o_bastante(preco, velho, vmin):
+            mov.append((k, nome, velho, preco))
+    pct = lambda m: (m[3] - m[2]) / m[2] * 100 if m[2] else 0  # noqa: E731
+    novas = sorted([m for m in mov if not m[2]], key=lambda m: -m[3])[:quantos]
+    sobe = sorted([m for m in mov if m[2] and m[3] > m[2]], key=lambda m: -pct(m))[:quantos]
+    cai = sorted([m for m in mov if m[2] and m[3] < m[2]], key=pct)[:quantos]
+    if marcar:  # só quem apareceu ganha preço novo de referência
+        for m in novas + sobe + cai:
+            antes[m[0]] = m[3]
+        est["lorcana_precos"] = antes
+    fmt = lambda m: (m[1], f"{m[3] - m[2]:+.2f} ({pct(m):+.0f}%)", f"{m[2]:.2f} → {m[3]:.2f}")  # noqa: E731
+    return {"sobe": [fmt(m) for m in sobe], "cai": [fmt(m) for m in cai],
+            "novas": [(m[1], "nova", f"{m[3]:.2f}") for m in novas], "primeiro": False}
 
 
 def minhas_cartas(cfg, est, avisos, marcar):
     pc = cfg.get("precos") or {}
-    limite = float(pc.get("limite_percentual", 10))
+    vmin = variacao_minima(cfg)
     saida = {"Magic": [], "Lorcana": []}
     for jogo, lista, func in (("Magic", pc.get("cartas_magic"), preco_scryfall),
                               ("Lorcana", pc.get("cartas_lorcana"), preco_lorcast)):
@@ -516,14 +551,13 @@ def minhas_cartas(cfg, est, avisos, marcar):
             if atual is None:
                 continue
             chave = f"{jogo}:{nome}"
-            antes = est["precos"].get(chave)
-            if antes:
-                var = (atual - antes) / antes * 100
-                if abs(var) >= limite:
-                    seta = "📈" if var > 0 else "📉"
-                    saida[jogo].append(f"{seta} <b>{e(nome)}</b> {var:+.0f}% · US$ {antes:.2f} → {atual:.2f}")
-            if marcar:
-                est["precos"][chave] = atual
+            antes = est["precos"].get(chave) or 0
+            if mudou_o_bastante(atual, antes, vmin):
+                seta = "📈" if atual > antes else "📉"
+                var = f" {(atual - antes) / antes * 100:+.0f}%" if antes else " (nova)"
+                saida[jogo].append(f"{seta} <b>{e(nome)}</b>{var} · US$ {antes:.2f} → {atual:.2f}")
+                if marcar:
+                    est["precos"][chave] = atual
     return saida
 
 
@@ -773,6 +807,7 @@ def colecao(cfg, marcar, agora):
     alta_dia = float(cf.get("alta_dia", 15))
     alta_semana = float(cf.get("alta_semana", 30))
     minimo = float(cf.get("min_preco", 5))
+    vmin = variacao_minima(cfg)
     try:
         magic = _precos_magic(_magic_da_colecao(_csvs(cf, "magic")))
         lorc, sem_par = _precos_lorcana(_csvs(cf, "lorcana")) if LORC_INDICE else ({}, 0)
@@ -804,8 +839,9 @@ def colecao(cfg, marcar, agora):
             sd = (p - ontem) / ontem * 100 if ontem else 0
             ss = (p - semana) / semana * 100 if semana else 0
             ja = avisado.get(k)
-            if (sd >= alta_dia or ss >= alta_semana) and not (ja and p < ja[1] * (1 + alta_dia / 100)):
-                base, pct = (ontem, sd) if sd >= alta_dia else (semana, ss)
+            base, pct = (ontem, sd) if sd >= alta_dia else (semana, ss)
+            if ((sd >= alta_dia or ss >= alta_semana) and p - base >= vmin
+                    and not (ja and (p < ja[1] * (1 + alta_dia / 100) or p - ja[1] < vmin))):
                 quando = "desde ontem" if sd >= alta_dia else "na semana"
                 alertas.append((pct, k, c, base, quando))
         if marcar or primeiro:
@@ -920,14 +956,14 @@ def fmt_ev(ev):
     return f"• {hora} {e(jogo)}{nome}"
 
 
-def modo_resumo(marcar=True):
+def modo_resumo(marcar=True, com_noticias=True):
     cfg = carregar_config()
     est = carregar_estado()
     fuso = ZoneInfo(cfg.get("fuso", "America/Sao_Paulo"))
     agora = dt.datetime.now(fuso)
     avisos = []
-    noticias = coletar_noticias(cfg, est, avisos, marcar)
-    videos = coletar_youtube(cfg, est, avisos, marcar, agora)
+    noticias = coletar_noticias(cfg, est, avisos, marcar) if com_noticias else {}
+    videos = coletar_youtube(cfg, est, avisos, marcar, agora) if com_noticias else {}
     # limpa lives que já passaram há mais de 2 dias
     est["eventos_auto"] = {k: v for k, v in est.get("eventos_auto", {}).items()
                            if dt.datetime.fromisoformat(v["inicio"]) > agora - dt.timedelta(days=2)}
@@ -940,7 +976,7 @@ def modo_resumo(marcar=True):
             if i.get("texto"):
                 i["texto"] = traduzir(i["texto"], alvo)
     evs = todos_eventos(cfg, est, fuso)
-    gold = goldfish(cfg, avisos)
+    gold = goldfish(cfg, avisos, est, marcar)
     minhas = minhas_cartas(cfg, est, avisos, marcar)
     lorc = lorcana_tcgplayer(cfg, est, avisos, marcar)
     liga = teste_liga(cfg, avisos)
@@ -954,7 +990,7 @@ def modo_resumo(marcar=True):
     ev_hoje = [x for x in evs if x["data"] == hoje]
     ev_amanha = [x for x in evs if x["data"] == amanha]
     prox = [x for x in evs if amanha < x["data"] <= hoje + dt.timedelta(days=14)]
-    if ev_hoje or ev_amanha or prox:
+    if com_noticias and (ev_hoje or ev_amanha or prox):
         out = [f"<b>📅 AGENDA TCG · {agora:%d/%m}</b>"]
         if ev_hoje:
             out += ["", "<b>Hoje</b>"] + [fmt_ev(x) for x in ev_hoje]
@@ -991,20 +1027,18 @@ def modo_resumo(marcar=True):
             out += ["", f"<b>{e(bl['fmt'].capitalize())}</b> <i>(MTGGoldfish)</i>"] + linhas_mov(bl["sobe"], bl["cai"])
         msgs.append(out)
 
-    if lorc or minhas["Lorcana"]:
+    if (lorc and (lorc["primeiro"] or lorc["sobe"] or lorc["cai"] or lorc["novas"])) or minhas["Lorcana"]:
         out = [f"<b>💲 PREÇOS LORCANA · {agora:%d/%m}</b> <i>(dólar)</i>"]
         if minhas["Lorcana"]:
             out += ["", "<b>Suas cartas</b>"] + minhas["Lorcana"]
-        if lorc:
-            out += ["", "<b>Altas e baixas do dia</b> <i>(TCGplayer)</i>"]
-            mov = linhas_mov(lorc["sobe"], lorc["cai"])
+        if lorc and lorc["primeiro"]:
+            out += ["", "Guardei os preços de hoje; as mudanças começam no próximo aviso."]
+        elif lorc:
+            mov = linhas_mov(lorc["sobe"], lorc["cai"]) + [f"🆕 <b>{e(n)}</b> · US$ {e(v)}" for n, _, v in lorc["novas"]]
             if mov:
-                out += mov
-            elif lorc["primeiro"]:
-                out.append("Guardei os preços de hoje; as altas e baixas começam amanhã.")
-            else:
-                out.append("Nenhuma carta mudou mais de 1% desde ontem.")
-        msgs.append(out)
+                out += ["", "<b>Mudou US$ 1 ou mais desde o último aviso</b> <i>(TCGplayer)</i>"] + mov
+        if len(out) > 1:
+            msgs.append(out)
 
     rodape = []
     if liga:
@@ -1013,9 +1047,9 @@ def modo_resumo(marcar=True):
         rodape += ["<i>Não consegui ler:</i>"] + [f"<i>• {e(a)}</i>" for a in avisos]
     if not marcar and DIAG:
         rodape += ["<i>Diagnóstico (só no teste):</i>"] + [f"<i>• {e(d)}</i>" for d in DIAG]
-    if not msgs:
+    if not msgs and com_noticias:
         msgs.append([f"<b>Resumo TCG · {agora:%d/%m}</b>", "", "Nada novo hoje."])
-    if rodape:
+    if rodape and (msgs or not marcar):  # nas rodadas só de preço, sem variação não manda nada
         msgs.append(rodape)
 
     textos = ["\n".join(m) for m in msgs]
@@ -1033,6 +1067,10 @@ def modo_resumo(marcar=True):
             print(t + "\n-----")
         enviar(est, t)
         time.sleep(1)
+    if not com_noticias:
+        if marcar:
+            salvar_estado(est)
+        return
     DOCS.mkdir(exist_ok=True)
     (DOCS / "calendario.ics").write_text(gerar_ics(evs), encoding="utf-8")
     alexa = [{
@@ -1083,5 +1121,7 @@ if __name__ == "__main__":
     modo = sys.argv[1] if len(sys.argv) > 1 else "resumo"
     if modo == "lembretes":
         modo_lembretes()
+    elif modo in ("precos", "teste-precos"):
+        modo_resumo(marcar=(modo == "precos"), com_noticias=False)
     else:
         modo_resumo(marcar=(modo != "teste"))

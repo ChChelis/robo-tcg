@@ -1,6 +1,6 @@
 # Robô de TCG
 
-Todo dia às 7h ele manda no seu Telegram as notícias de Magic, Lorcana e Naruto, as lives agendadas, as datas que você marcar e as cartas que subiram ou caíram. De hora em hora, das 8h às 23h, avisa 1 hora antes de cada live ou evento com hora. Roda de graça nos servidores do GitHub, sem o Claude e sem o seu PC.
+Às 10h e às 17h ele manda no seu Telegram as notícias de Magic, Lorcana e Naruto, as lives agendadas e as datas que você marcar. Os preços chegam 6 vezes por dia entre 10h e 17h (10h, 11h24, 12h48, 14h12, 15h36 e 17h), só com as cartas que mudaram US$ 1 ou mais desde a última vez que apareceram; carta nova conta como se antes valesse 0. Se nada mudou o bastante, a rodada não manda nada. O GitHub às vezes atrasa alguns minutos. De hora em hora, das 8h às 23h, avisa 1 hora antes de cada live ou evento com hora. Roda de graça nos servidores do GitHub, sem o Claude e sem o seu PC.
 
 ## De onde vem cada coisa
 | No resumo | Fonte |

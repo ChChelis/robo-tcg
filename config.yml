@@ -104,7 +104,9 @@ precos:
     min_preco: 1      # ignora cartas abaixo de US$ 1 (muda muito por centavos)
     quantos: 5
 
-  limite_percentual: 10
+  # Só avisa carta cujo preço andou pelo menos isso (em dólar) desde a última vez
+  # que ela apareceu na mensagem. Carta nova conta como se antes valesse 0.
+  variacao_minima: 1
   cartas_magic:
     # - Sheoldred, the Apocalypse
     # - The One Ring
