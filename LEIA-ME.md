@@ -34,3 +34,6 @@ O arquivo `docs/calendario.ics` fica em `https://chchelis.github.io/robo-tcg/cal
 
 ## Se algo falhar
 O fim do resumo lista o que não abriu. O registro completo fica na aba Actions.
+
+## 💵 Comando "dolar hoje"
+Mande **dolar hoje** para o bot no Telegram para ver a cotação, ou **dolar hoje 25** para converter US$ 25 em reais. Quem responde é um Worker grátis no seu Cloudflare (robo-tcg-dolar), na hora, sem depender do GitHub. A cotação vem da AwesomeAPI (dólar comercial) e, se ela falhar, da ExchangeRate-API. O código está em `cloudflare/dolar.js`; se trocar o token do bot, atualize o segredo TELEGRAM_TOKEN no Worker e abra https://robo-tcg-dolar.chris-c-chelis.workers.dev/registrar uma vez.
