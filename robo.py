@@ -1166,7 +1166,7 @@ def modo_lembretes():
 
 if __name__ == "__main__":
     modo = sys.argv[1] if len(sys.argv) > 1 else "resumo"
-    if modo == "diag":
+    if modo.startswith("diag"):
         import diag  # noqa: F401  (só imprime o diagnóstico das fontes)
     elif modo == "lembretes":
         modo_lembretes()
