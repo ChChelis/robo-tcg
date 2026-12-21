@@ -3,6 +3,7 @@
 Uso:
   python robo.py resumo      # notícias + preços (10h e 17h)
   python robo.py precos      # só preços que mudaram US$ 1 ou mais (rodadas do meio)
+  python robo.py noticias    # de 2 em 2 horas: só notícias novas (sem novidade, não manda nada)
   python robo.py lembretes   # roda de hora em hora e avisa eventos próximos
   python robo.py teste       # resumo sem marcar nada como lido
 """
@@ -1003,6 +1004,59 @@ def fmt_ev(ev):
     return f"• {hora} {e(jogo)}{nome}"
 
 
+def traduzir_itens(cfg, noticias, videos):
+    alvo = (cfg.get("resumo") or {}).get("traduzir", "pt")
+    GLOSSARIO.update((cfg.get("resumo") or {}).get("glossario") or {})
+    for lista in list(noticias.values()) + list(videos.values()):
+        for i in lista:
+            i["orig"] = i["titulo"] + " " + i.get("texto", "")
+            i["titulo"] = traduzir(i["titulo"], alvo)
+            if i.get("texto"):
+                i["texto"] = traduzir(i["texto"], alvo)
+
+
+def msgs_de_noticias(noticias, videos, agora, palavras):
+    msgs = []
+    for jogo in sorted(set(noticias) | set(videos)):
+        out = [f"<b>📰 {e(jogo).upper()} · {agora:%d/%m}</b>"]
+        for i in noticias.get(jogo, []):
+            marca = "⚠️ " if tem_destaque(i.get("orig", "") + " " + i["titulo"] + " " + i.get("texto", ""), palavras) else ""
+            out += ["", f'{marca}<b><a href="{e(i["link"])}">{e(i["titulo"])}</a></b>']
+            if i.get("texto") and not i.get("pontos"):
+                out.append(e(i["texto"]))
+            if i.get("pontos"):
+                out += [e(x) for x in i["pontos"]]
+        vids = videos.get(jogo, [])
+        if vids:
+            out += ["", "🎬 <b>Vídeos novos</b>"] + [
+                f'• <a href="{e(v["link"])}">{e(v["titulo"])}</a>' for v in vids]
+        msgs.append(out)
+    return msgs
+
+
+def modo_noticias(marcar=True):
+    """Olhada rápida entre os resumos: só notícias e vídeos novos.
+    Sem novidade, não manda nada. Site que não abrir fica para o resumo das 10h/17h avisar."""
+    cfg = carregar_config()
+    est = carregar_estado()
+    agora = dt.datetime.now(ZoneInfo(cfg.get("fuso", "America/Sao_Paulo")))
+    avisos = []
+    noticias = coletar_noticias(cfg, est, avisos, marcar)
+    videos = coletar_youtube(cfg, est, avisos, marcar, agora)
+    traduzir_itens(cfg, noticias, videos)
+    palavras = (cfg.get("resumo") or {}).get("destaque")
+    for m in msgs_de_noticias(noticias, videos, agora, palavras):
+        t = "\n".join(m)
+        if not marcar:
+            print(t + "\n-----")
+        enviar(est, t)
+        time.sleep(1)
+    if not marcar:
+        print("avisos:", avisos)
+    else:
+        salvar_estado(est)
+
+
 def modo_resumo(marcar=True, com_noticias=True):
     cfg = carregar_config()
     est = carregar_estado()
@@ -1014,14 +1068,7 @@ def modo_resumo(marcar=True, com_noticias=True):
     # limpa lives que já passaram há mais de 2 dias
     est["eventos_auto"] = {k: v for k, v in est.get("eventos_auto", {}).items()
                            if dt.datetime.fromisoformat(v["inicio"]) > agora - dt.timedelta(days=2)}
-    alvo = (cfg.get("resumo") or {}).get("traduzir", "pt")
-    GLOSSARIO.update((cfg.get("resumo") or {}).get("glossario") or {})
-    for lista in list(noticias.values()) + list(videos.values()):
-        for i in lista:
-            i["orig"] = i["titulo"] + " " + i.get("texto", "")
-            i["titulo"] = traduzir(i["titulo"], alvo)
-            if i.get("texto"):
-                i["texto"] = traduzir(i["texto"], alvo)
+    traduzir_itens(cfg, noticias, videos)
     evs = todos_eventos(cfg, est, fuso)
     gold = goldfish(cfg, avisos, est, marcar)
     minhas = minhas_cartas(cfg, est, avisos, marcar)
@@ -1047,20 +1094,7 @@ def modo_resumo(marcar=True, com_noticias=True):
             out += ["", "<b>Próximos 14 dias</b>"] + [f"• {x['data']:%d/%m} " + fmt_ev(x)[2:] for x in prox[:8]]
         msgs.append(out)
 
-    for jogo in sorted(set(noticias) | set(videos)):
-        out = [f"<b>📰 {e(jogo).upper()} · {agora:%d/%m}</b>"]
-        for i in noticias.get(jogo, []):
-            marca = "⚠️ " if tem_destaque(i.get("orig", "") + " " + i["titulo"] + " " + i.get("texto", ""), palavras) else ""
-            out += ["", f'{marca}<b><a href="{e(i["link"])}">{e(i["titulo"])}</a></b>']
-            if i.get("texto") and not i.get("pontos"):
-                out.append(e(i["texto"]))
-            if i.get("pontos"):
-                out += [e(x) for x in i["pontos"]]
-        vids = videos.get(jogo, [])
-        if vids:
-            out += ["", "🎬 <b>Vídeos novos</b>"] + [
-                f'• <a href="{e(v["link"])}">{e(v["titulo"])}</a>' for v in vids]
-        msgs.append(out)
+    msgs += msgs_de_noticias(noticias, videos, agora, palavras)
 
     def linhas_mov(sobe, cai):
         return ([f"📈 <b>{e(n)}</b> {e(p)}" + (f" · US$ {e(v)}" if v else "") for n, p, v in sobe] +
@@ -1170,6 +1204,8 @@ if __name__ == "__main__":
         import diag  # noqa: F401  (só imprime o diagnóstico das fontes)
     elif modo == "lembretes":
         modo_lembretes()
+    elif modo in ("noticias", "teste-noticias"):
+        modo_noticias(marcar=(modo == "noticias"))
     elif modo in ("precos", "teste-precos"):
         modo_resumo(marcar=(modo == "precos"), com_noticias=False)
     else:

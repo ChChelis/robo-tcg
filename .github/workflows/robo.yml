@@ -10,10 +10,11 @@ on:
     - cron: "36 18 * * *"       # 15h36: só preços
     - cron: "0 20 * * *"        # 17h00: notícias + preços
     - cron: "5 11-23,0-2 * * *" # lembretes: de hora em hora, 8h às 23h
+    - cron: "40 11,15,17,19,21,23,1 * * *" # notícias: 8h, 12h, 14h, 16h, 18h, 20h e 22h (só manda se tiver novidade)
   workflow_dispatch:
     inputs:
       modo:
-        description: "resumo, precos, teste, teste-precos ou lembretes"
+        description: "resumo, noticias, precos, teste, teste-noticias, teste-precos ou lembretes"
         default: teste
 
 permissions:
@@ -45,6 +46,8 @@ jobs:
             MODO="${{ github.event.inputs.modo }}"
           elif [ "${{ github.event.schedule }}" = "0 13 * * *" ] || [ "${{ github.event.schedule }}" = "0 20 * * *" ]; then
             MODO=resumo
+          elif [ "${{ github.event.schedule }}" = "40 11,15,17,19,21,23,1 * * *" ]; then
+            MODO=noticias
           elif [ "${{ github.event.schedule }}" != "5 11-23,0-2 * * *" ]; then
             MODO=precos
           else
