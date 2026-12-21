@@ -33,17 +33,18 @@ resumo:
     - release
 
 # ------------------------------------------------------------
-# Sites de notícia. tipo: pagina (lê os links da página) ou rss.
+# Sites de notícia. tipo: pagina (lê os links da página), rss (feed)
+# ou sitemap (lista de páginas do site, pega as que apareceram nos últimos 7 dias).
 # padrao = pedaço que o endereço da notícia precisa ter.
 # Para tirar um site, apague o bloco ou ponha # na frente.
 # ------------------------------------------------------------
 fontes:
   - nome: Magic (site oficial)
     jogo: Magic
-    tipo: pagina
-    url: https://magic.wizards.com/en/news
-    padrao: /news/
-    min_partes: 4   # ignora links de categoria (MTG Arena News, Announcements...)
+    tipo: sitemap   # a página de notícias mostra uma lista fixa; o sitemap traz tudo que sai
+    url: https://magic.wizards.com/en/sitemap.xml
+    padrao: /en/news/
+    excluir: [terms-and-conditions]
 
   - nome: Magic (eventos e Pro Tour)
     jogo: Magic
@@ -53,9 +54,8 @@ fontes:
 
   - nome: Lorcana (site oficial)
     jogo: Lorcana
-    tipo: pagina
-    url: https://www.disneylorcana.com/en-US/news
-    padrao: /news/
+    tipo: rss       # feed oficial do site
+    url: https://disneylorcana.com/en/feed/
 
   - nome: Naruto Card Game (site oficial)
     jogo: Naruto

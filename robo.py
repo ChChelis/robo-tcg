@@ -7,6 +7,7 @@ Uso:
   python robo.py teste       # resumo sem marcar nada como lido
 """
 import datetime as dt
+import hashlib
 import html
 import json
 import os
@@ -239,21 +240,67 @@ def itens_rss(url):
     return itens
 
 
+def itens_sitemap(url, padrao, dias=7):
+    """Lê o sitemap do site (lista de todas as páginas com a data da última mudança).
+    Devolve as páginas de notícia mudadas nos últimos `dias`, mais novas primeiro."""
+    txt = baixar(url).text
+    limite = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=dias)
+    todos, recentes = [], []
+    for loc, mod in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>\s*(?:<lastmod>\s*([^<\s]+)\s*</lastmod>)?", txt):
+        if padrao and padrao not in loc:
+            continue
+        todos.append(loc)
+        try:
+            quando = dt.datetime.fromisoformat(mod.replace("Z", "+00:00")) if mod else None
+        except ValueError:
+            quando = None
+        if quando and quando >= limite:
+            slug = urlparse(loc).path.rstrip("/").split("/")[-1]
+            recentes.append((quando, {"titulo": slug.replace("-", " ").capitalize(), "link": loc, "bruto": slug}))
+    recentes.sort(key=lambda x: x[0], reverse=True)
+    return [i for _, i in recentes], todos
+
+
+def _h(link):
+    return hashlib.sha1(link.encode()).hexdigest()[:10]
+
+
 def coletar_noticias(cfg, est, avisos, marcar):
     por_jogo = {}
     maxn = cfg.get("resumo", {}).get("max_por_fonte", 5)
     for f in cfg.get("fontes") or []:
         nome = f.get("nome", f.get("url"))
+        todos = None
         try:
-            itens = itens_rss(f["url"]) if f.get("tipo") == "rss" else links_da_pagina(f["url"], f.get("padrao", ""), f.get("min_partes", 0))
+            if f.get("tipo") == "rss":
+                itens = itens_rss(f["url"])
+            elif f.get("tipo") == "sitemap":
+                itens, todos = itens_sitemap(f["url"], f.get("padrao", ""), f.get("dias", 7))
+            else:
+                itens = links_da_pagina(f["url"], f.get("padrao", ""), f.get("min_partes", 0))
         except Exception as ex:  # noqa: BLE001
             avisos.append(f"{nome}: não abriu ({resumo_erro(ex)})")
             continue
+        if todos is not None:
+            # sitemap: só é novidade a página que nunca esteve no sitemap antes
+            # (evita reenviar notícia antiga que o site só editou)
+            conhecidos = est.setdefault("conhecidos", {})
+            base = conhecidos.get(nome)
+            if base is None:
+                base = set(_h(x) for x in todos) - set(_h(i["link"]) for i in itens)
+            else:
+                base = set(base)
+            itens = [i for i in itens if _h(i["link"]) not in base]
+            if marcar:
+                conhecidos[nome] = sorted(base | set(_h(x) for x in todos))
+            if not itens:
+                continue
         fora = [x.lower() for x in f.get("excluir") or []]
         if fora:
             itens = [i for i in itens if not any(x in (i.get("bruto", "") + " " + i["link"]).lower() for x in fora)]
         if not itens:
-            avisos.append(f"{nome}: abriu, mas não achei notícias (confira o padrao)")
+            if todos is None:
+                avisos.append(f"{nome}: abriu, mas não achei notícias (confira o padrao)")
             continue
         vistos = est["vistos"].setdefault(nome, [])
         primeira = not vistos
